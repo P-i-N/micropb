@@ -130,6 +130,80 @@ constexpr bool test_optional()
 	return !text.has_value() && text == std::nullopt;
 }
 
+constexpr bool test_optional_std_conversion()
+{
+	auto take_std = []( std::optional<int32_t> v ) { return v; };
+	auto take_pb = []( optional<int32_t> v ) { return v; };
+
+	// Disengaged <-> std::optional
+	const std::optional<int32_t> std_empty = std::nullopt;
+	optional<int32_t> pb_from_empty = std_empty;
+	std::optional<int32_t> std_from_empty = pb_from_empty;
+	if ( pb_from_empty.has_value() || std_from_empty.has_value() || !( pb_from_empty == std_empty ) ||
+	     !( std_empty == pb_from_empty ) || pb_from_empty != std_empty || std_empty != pb_from_empty )
+		return false;
+
+	// Engaged lvalue & rvalue <-> std::optional
+	std::optional<int32_t> std_val = 42;
+	optional<int32_t> pb_val = std_val;
+	optional<int32_t> pb_moved = std::optional<int32_t>( 99 );
+	std::optional<int32_t> std_from_pb = pb_val;
+	std::optional<int32_t> std_from_moved = optional<int32_t>( 77 );
+	if ( !pb_val || *pb_val != 42 || pb_val != std_val || std_val != pb_val || pb_val == std_empty )
+		return false;
+	if ( !pb_moved || *pb_moved != 99 || !std_from_pb || *std_from_pb != 42 || !std_from_moved || *std_from_moved != 77 )
+		return false;
+	if ( take_std( pb_val ) != 42 || take_std( optional<int32_t>{} ).has_value() || take_pb( std_val ) != 42 ||
+	     take_pb( std_empty ).has_value() )
+		return false;
+
+	// Assignment in both directions across state transitions
+	pb_from_empty = std_val;
+	if ( !pb_from_empty || *pb_from_empty != 42 )
+		return false;
+	pb_from_empty = std::optional<int32_t>( 55 );
+	if ( !pb_from_empty || *pb_from_empty != 55 )
+		return false;
+	pb_from_empty = std_empty;
+	if ( pb_from_empty.has_value() )
+		return false;
+	pb_val = std::optional<int32_t>( std::nullopt );
+	if ( pb_val.has_value() )
+		return false;
+
+	std_from_empty = pb_moved;
+	if ( !std_from_empty || *std_from_empty != 99 )
+		return false;
+	std_from_empty = optional<int32_t>{};
+	if ( std_from_empty.has_value() )
+		return false;
+
+	// `bool` must not go through explicit `operator bool()` on direct or copy init from `std::optional<bool>`.
+	std::optional<bool> sb_empty = std::nullopt;
+	std::optional<bool> sb_false = false;
+	std::optional<bool> sb_true = true;
+	optional<bool> pb_b_empty_direct( sb_empty );
+	optional<bool> pb_b_empty_copy = sb_empty;
+	optional<bool> pb_b_false( sb_false );
+	optional<bool> pb_b_true = sb_true;
+	std::optional<bool> sb_round_empty = pb_b_empty_copy;
+	std::optional<bool> sb_round_false = pb_b_false;
+	std::optional<bool> sb_round_true = pb_b_true;
+	if ( pb_b_empty_direct.has_value() || pb_b_empty_copy.has_value() || !pb_b_false || *pb_b_false != false ||
+	     !pb_b_true || *pb_b_true != true )
+		return false;
+	if ( sb_round_empty.has_value() || !sb_round_false || *sb_round_false != false || !sb_round_true ||
+	     *sb_round_true != true )
+		return false;
+
+	// Struct/container value type (`pb::string<8>`).
+	const std::optional<string<8>> std_str( "hi" );
+	const optional<string<8>> pb_str = std_str;
+	const std::optional<string<8>> std_str_back = pb_str;
+	const optional<const int32_t> pb_const = 12;
+	return pb_str == std_str && std_str == pb_str && std_str_back == "hi" && pb_const == 12;
+}
+
 constexpr bool test_oneof()
 {
 	oneof<uint32_t, string<8>> v;
@@ -254,6 +328,7 @@ static_assert( test_repeated() );
 static_assert( test_bytes() );
 static_assert( test_string() );
 static_assert( test_optional() );
+static_assert( test_optional_std_conversion() );
 static_assert( test_oneof() );
 static_assert( test_map() );
 static_assert( test_arena_empty() );
@@ -298,7 +373,8 @@ int main()
 {
 	pb::string<8> runtime_empty;
 	const bool ok = runtime_empty.c_str()[0] == '\0' && std::strlen( runtime_empty.c_str() ) == 0 && test_repeated() &&
-	                test_bytes() && test_string() && test_optional() && test_arena_empty() && test_arena_allocate() &&
-	                test_arena_odd_start() && test_arena_full() && test_arena_overflow();
+	                test_bytes() && test_string() && test_optional() && test_optional_std_conversion() &&
+	                test_arena_empty() && test_arena_allocate() && test_arena_odd_start() && test_arena_full() &&
+	                test_arena_overflow();
 	return ok ? 0 : 1;
 }

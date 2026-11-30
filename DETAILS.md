@@ -88,7 +88,7 @@ template <typename T>
 | `std::span<const uint8_t, N>` | — | `bytes` | Encode-only fixed-extent view. |
 | Aggregate `struct` | — | `message` | Nested message (hand-written `pb::fields_of`; generator emits `pb::optional<T>` for singular message fields to preserve proto3 explicit presence). |
 | `const T*` (`T` aggregate `struct`) | — | `message` (`type:FT_POINTER`) | Indirect/recursive submessage; null means absent; decodes into `pb::arena`. |
-| `pb::optional<T>` | *(element encoding)* | `optional T` | Explicit presence. |
+| `pb::optional<T>` | *(element encoding)* | `optional T` | Explicit presence (supports `std::nullopt` and converts to and from `std::optional<T>`). |
 | `pb::oneof<A, B, ...>` | *(per-alternative encoding)* | `oneof` | Alternatives use 1-based indices `1..K` (`index() == 0` when unset); alternatives may share a C++ type (see [`oneof` fields](#oneof-fields-and-duplicate-alternative-types)). |
 | `pb::repeated<T, N>` | *(element encoding)* | `repeated T` | Fixed capacity `N` inside the struct (`push_back()`, `data()`, `span()`, range-`for`, `==`). |
 | `std::span<const T>` | *(element encoding)* | `repeated T` | Variable length; decodes into caller scratch memory / `pb::arena`. |
