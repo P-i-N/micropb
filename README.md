@@ -199,6 +199,9 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in, T& msg, pb::arena& memory );
+
+template <typename Oneof, typename... Fs>
+constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
 ```
 
 ## Integration & code generation

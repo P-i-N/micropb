@@ -38,11 +38,6 @@ namespace detail {
 inline constexpr size_t max_offset = 65535;
 
 template <typename T>
-inline constexpr bool is_oneof = false;
-template <typename... A>
-inline constexpr bool is_oneof<oneof<A...>> = true;
-
-template <typename T>
 inline constexpr bool is_std_array = false;
 template <typename T, size_t N>
 inline constexpr bool is_std_array<std::array<T, N>> = true;

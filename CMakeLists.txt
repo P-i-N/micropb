@@ -189,7 +189,8 @@ if(MICROPB_TESTS)
 
     foreach(rule
             decode_encode_only member_offset_too_large
-            decode_needs_arena no_field_list wide_table_required)
+            decode_needs_arena no_field_list wide_table_required
+            match_ambiguous match_unused match_unhandled match_return_type)
         micropb_add_compile_fail_test(${rule} ${rule})
     endforeach()
 

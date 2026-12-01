@@ -39,6 +39,9 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in, T& msg, pb::arena& memory );
+
+template <typename Oneof, typename... Fs>
+constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
 ```
 
 ### Encode rules
@@ -114,8 +117,8 @@ Plain `char`, `wchar_t`, `char8_t`, `char16_t`, `char32_t`, `__int128`, non-mess
 
 A `oneof` maps to `pb::oneof<A, B, ...>`, where alternatives use 1-based indices `1..K` in declaration order and `index()` returns `0` when unset (`has_value()` is `false`). `protoc-gen-micropb` emits 1-based `static constexpr size_t index_<oneof>_<field>` constants and `using tag_<oneof>_<field> = pb::oneof_tag<I>;` aliases in `pb::traits<T>` (zero struct size or Flash cost).
 
-* **Distinct alternative types** (`oneof detail { uint32 uptime_s = 8; string fault = 9; }`): you can use either type-based access (`tx.detail = uint32_t{ 3600 }`, `pb::get_if<uint32_t>( &rx.detail )` or `rx.detail.get_if<uint32_t>()`) or index-based access.
-* **Repeated alternative types** (`oneof msg { string err = 2; string info = 3; string html = 4; }`, or `int32` and `sint32` in the same `oneof`): `pb::oneof` allows repeated types and the codec dispatches strictly by alternative index. Type-based assignment and `get_if<T>` do not compile when `T` appears more than once; use `emplace<Index>`, `std::in_place_index<Index>`, `index()`, and `pb::get_if<Index>`:
+* **Distinct alternative types** (`oneof detail { uint32 uptime_s = 8; string fault = 9; }`): you can use type-based access (`tx.detail = uint32_t{ 3600 }`, `pb::get_if<uint32_t>( &rx.detail )`), index-based access, or exhaustive dispatch with `pb::match` (handling every alternative plus `std::monostate` for unset; `.options` view and narrow-integer settings still accept `std::string_view`, `std::span<const uint8_t>`, `int32_t`, and `uint32_t` handlers without cross-scalar conversions).
+* **Repeated alternative types** (`oneof msg { string err = 2; string info = 3; string html = 4; }`, or `int32` and `sint32` in the same `oneof`): `pb::oneof` allows repeated types and the codec dispatches strictly by alternative index. Type-based assignment and `get_if<T>` do not compile when `T` appears more than once; use `emplace<Index>`, `std::in_place_index<Index>`, `index()`, `pb::get_if<Index>`, or 2-parameter `(tag_<oneof>_<field>, value)` handlers in `pb::match`:
 
 ```cpp
 // message Log {
@@ -146,10 +149,12 @@ void handle_log( std::span<uint8_t> wire )
 	if ( !pb::decode( wire.first( *written ), rx ) )
 		return;
 
-	if ( const auto* err = pb::get_if<L::index_msg_err>( &rx.msg ) )
-	{
-		// *err is "timeout" (rx.msg.index() == L::index_msg_err)
-	}
+	pb::match(
+	  rx.msg,
+	  []( L::tag_msg_err, std::string_view err ) { /* err is "timeout" */ },
+	  []( L::tag_msg_info, std::string_view info ) { /* ... */ },
+	  []( L::tag_msg_html, std::string_view html ) { /* ... */ },
+	  []( std::monostate ) { /* unset */ } );
 }
 ```
 
@@ -221,6 +226,10 @@ Proto3 grammar and field-table consistency are enforced by `protoc` and `tools/p
 | `wide_table_required` | Schema exceeds default compact table limits without `MICROPB_WIDE_TABLES`. |
 | `decode_encode_only` | `pb::decode` called on a message containing an encode-only `std::array<T, N>` repeated field (`fixed_count:true`). |
 | `decode_needs_arena` | 2-argument `pb::decode(in, msg)` called on a message with a `std::span<const T>` repeated field or `const T*` message pointer; pass scratch memory or `pb::arena`. |
+| `match_ambiguous` | An alternative or `std::monostate` matches multiple callables in `pb::match`, or one callable matches multiple states. |
+| `match_unused` | A callable in `pb::match` matches no alternative (or has an out-of-range `pb::oneof_tag`). |
+| `match_unhandled` | `pb::match` is missing a callable for an alternative or for `std::monostate`. |
+| `match_return_type` | Callables in `pb::match` do not all return the same type. |
 
 ## Code size
 

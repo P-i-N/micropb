@@ -230,6 +230,160 @@ constexpr bool test_oneof()
 	return !v.has_value() && v.index() == 0 && !( v == same );
 }
 
+struct move_only_item
+{
+	int32_t v = 0;
+	constexpr move_only_item() = default;
+	constexpr explicit move_only_item( int32_t x ) : v( x ) {}
+	constexpr move_only_item( move_only_item&& ) = default;
+	constexpr move_only_item& operator=( move_only_item&& ) = default;
+	move_only_item( const move_only_item& ) = delete;
+	move_only_item& operator=( const move_only_item& ) = delete;
+};
+
+template <size_t N>
+struct tagged_val
+{
+	int32_t v = 0;
+};
+
+constexpr bool test_match()
+{
+	// Distinct scalar alternatives (no cross-scalar collision, order-independent, Arm int vs int32_t).
+	auto eval_scalar = []( const oneof<int32_t, uint32_t, float, bool>& v ) {
+		return pb::match(
+		  v,
+		  []( float f ) -> int32_t { return static_cast<int32_t>( f * 10.0f ); },
+		  []( std::monostate ) -> int32_t { return -1; },
+		  []( int x ) -> int32_t { return x + 100; },
+		  []( bool b ) -> int32_t { return b ? 1 : 0; },
+		  []( uint32_t u ) -> int32_t { return static_cast<int32_t>( u + 200 ); } );
+	};
+
+	oneof<int32_t, uint32_t, float, bool> sc;
+	if ( eval_scalar( sc ) != -1 )
+		return false;
+	sc = int32_t{ 5 };
+	if ( eval_scalar( sc ) != 105 )
+		return false;
+	sc = uint32_t{ 7 };
+	if ( eval_scalar( sc ) != 207 )
+		return false;
+	sc = 2.5f;
+	if ( eval_scalar( sc ) != 25 )
+		return false;
+	sc = true;
+	if ( eval_scalar( sc ) != 1 )
+		return false;
+
+	// `.options` view and narrow-integer conversions on plain handlers.
+	auto eval_opts = []( const oneof<uint8_t, int16_t, string<8>, bytes<4>>& v ) {
+		return pb::match(
+		  v,
+		  []( uint32_t u ) -> size_t { return u; },
+		  []( int32_t s ) -> size_t { return static_cast<size_t>( s + 50 ); },
+		  []( std::string_view sv ) -> size_t { return sv.size(); },
+		  []( std::span<const uint8_t> sp ) -> size_t { return sp.size() * 10; },
+		  []( std::monostate ) -> size_t { return 999; } );
+	};
+
+	oneof<uint8_t, int16_t, string<8>, bytes<4>> opts;
+	if ( eval_opts( opts ) != 999 )
+		return false;
+	opts = uint8_t{ 12 };
+	if ( eval_opts( opts ) != 12 )
+		return false;
+	opts = int16_t{ -10 };
+	if ( eval_opts( opts ) != 40 )
+		return false;
+	opts = string<8>( "hello" );
+	if ( eval_opts( opts ) != 5 )
+		return false;
+	opts = bytes<4>{ { 1, 2, 3 } };
+	if ( eval_opts( opts ) != 30 )
+		return false;
+
+	const oneof<std::array<uint8_t, 3>, bool> fixed_b( std::array<uint8_t, 3>{ 4, 5, 6 } );
+	const size_t fixed_len = pb::match(
+	  fixed_b,
+	  []( std::span<const uint8_t> sp ) { return sp.size(); },
+	  []( bool ) -> size_t { return 0; },
+	  []( std::monostate ) -> size_t { return 0; } );
+	if ( fixed_len != 3 )
+		return false;
+
+	// Duplicate alternative types disambiguated with `pb::oneof_tag<I>`, plus `void` return and mutation.
+	oneof<string<8>, string<8>, string<8>> log( std::in_place_index<2>, "info" );
+	int tag_hit = 0;
+	pb::match(
+	  log,
+	  [&]( oneof_tag<1>, std::string_view s ) { tag_hit = static_cast<int>( s.size() ); },
+	  [&]( oneof_tag<2>, string<8>& s ) {
+		  static_cast<void>( s.push_back( '!' ) );
+		  tag_hit = 20 + static_cast<int>( s.size() );
+	  },
+	  [&]( oneof_tag<3>, std::string_view ) { tag_hit = 30; },
+	  [&]( std::monostate ) { tag_hit = -1; } );
+	if ( tag_hit != 25 || *log.get_if<2>() != "info!" )
+		return false;
+
+	// Reference return and rvalue move-only dispatch.
+	const oneof<int32_t, int32_t> pair_ints( std::in_place_index<1>, 77 );
+	constexpr int32_t fallback = 0;
+	const int32_t& ref = pb::match(
+	  pair_ints,
+	  []( oneof_tag<1>, const int32_t& a ) -> const int32_t& { return a; },
+	  []( oneof_tag<2>, const int32_t& b ) -> const int32_t& { return b; },
+	  [&]( std::monostate ) -> const int32_t& { return fallback; } );
+	if ( &ref != pair_ints.get_if<1>() || ref != 77 )
+		return false;
+
+	oneof<move_only_item, int32_t> mo( std::in_place_index<1>, 88 );
+	const int32_t moved = pb::match(
+	  std::move( mo ),
+	  []( move_only_item m ) { return m.v; },
+	  []( int32_t x ) { return x; },
+	  []( std::monostate ) { return 0; } );
+	if ( moved != 88 )
+		return false;
+
+	// More than 8 states (`0..10`) to exercise multi-block switch dispatch.
+	using wide10 = oneof<tagged_val<1>,
+	                     tagged_val<2>,
+	                     tagged_val<3>,
+	                     tagged_val<4>,
+	                     tagged_val<5>,
+	                     tagged_val<6>,
+	                     tagged_val<7>,
+	                     tagged_val<8>,
+	                     tagged_val<9>,
+	                     tagged_val<10>>;
+	auto eval_wide = []( const wide10& w ) {
+		return pb::match(
+		  w,
+		  []( std::monostate ) { return 0; },
+		  []( const tagged_val<1>& x ) { return x.v; },
+		  []( const tagged_val<2>& x ) { return x.v; },
+		  []( const tagged_val<3>& x ) { return x.v; },
+		  []( const tagged_val<4>& x ) { return x.v; },
+		  []( const tagged_val<5>& x ) { return x.v; },
+		  []( const tagged_val<6>& x ) { return x.v; },
+		  []( const tagged_val<7>& x ) { return x.v; },
+		  []( const tagged_val<8>& x ) { return x.v; },
+		  []( const tagged_val<9>& x ) { return x.v; },
+		  []( const tagged_val<10>& x ) { return x.v; } );
+	};
+
+	wide10 w;
+	if ( eval_wide( w ) != 0 )
+		return false;
+	w = tagged_val<8>{ 80 };
+	if ( eval_wide( w ) != 80 )
+		return false;
+	w = tagged_val<10>{ 100 };
+	return eval_wide( w ) == 100;
+}
+
 constexpr bool test_arena_empty()
 {
 	std::array<uint8_t, 16> storage{};
@@ -330,6 +484,7 @@ static_assert( test_string() );
 static_assert( test_optional() );
 static_assert( test_optional_std_conversion() );
 static_assert( test_oneof() );
+static_assert( test_match() );
 static_assert( test_map() );
 static_assert( test_arena_empty() );
 
@@ -373,8 +528,8 @@ int main()
 {
 	pb::string<8> runtime_empty;
 	const bool ok = runtime_empty.c_str()[0] == '\0' && std::strlen( runtime_empty.c_str() ) == 0 && test_repeated() &&
-	                test_bytes() && test_string() && test_optional() && test_optional_std_conversion() &&
-	                test_arena_empty() && test_arena_allocate() && test_arena_odd_start() && test_arena_full() &&
-	                test_arena_overflow();
+	                test_bytes() && test_string() && test_optional() && test_optional_std_conversion() && test_oneof() &&
+	                test_match() && test_arena_empty() && test_arena_allocate() && test_arena_odd_start() &&
+	                test_arena_full() && test_arena_overflow();
 	return ok ? 0 : 1;
 }

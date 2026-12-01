@@ -337,9 +337,20 @@ bool test_duplicate_oneof()
 		return false;
 	const auto* html_text = pb::get_if<log_traits::index_msg_html>( &rx.msg );
 
+	auto classify = []( const features::Log& log ) {
+		return pb::match(
+		  log.msg,
+		  []( log_traits::tag_msg_err, std::string_view s ) -> int { return 100 + static_cast<int>( s.size() ); },
+		  []( log_traits::tag_msg_info, std::string_view s ) -> int { return 200 + static_cast<int>( s.size() ); },
+		  []( log_traits::tag_msg_html, std::string_view s ) -> int { return 300 + static_cast<int>( s.size() ); },
+		  []( std::monostate ) -> int { return 0; } );
+	};
+
 	return encodes_to( err, err_wire ) && encodes_to( info, info_wire ) && encodes_to( html, html_wire ) &&
 	       round_trips<features::Log>( err_wire ) && round_trips<features::Log>( info_wire ) && rx.id == 7 &&
-	       rx.msg.index() == log_traits::index_msg_html && html_text && *html_text == "<b>";
+	       rx.msg.index() == log_traits::index_msg_html && html_text && *html_text == "<b>" &&
+	       classify( features::Log{} ) == 0 && classify( err ) == 103 && classify( info ) == 202 &&
+	       classify( rx ) == 303;
 }
 
 /// Worst-case values of bounded generated messages hit `pb::traits<T>::max_encoded_size` exactly.
