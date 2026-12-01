@@ -35,10 +35,14 @@ template <typename T>
 template <typename T>
 [[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
                                                            T& msg,
-                                                           std::span<uint8_t> memory );
+                                                           std::span<uint8_t> memory,
+                                                           bool zero_copy = true );
 
 template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in, T& msg, pb::arena& memory );
+[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
+                                                           T& msg,
+                                                           pb::arena& memory,
+                                                           bool zero_copy = true );
 
 template <typename Oneof, typename... Fs>
 constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
@@ -62,10 +66,11 @@ constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
 * Varints wider than a narrow integer member truncate to the member width, matching the Google C++ runtime. Any non-zero varint decodes as `true` for `bool`. Unnamed enum values keep their integer value.
 * Strings are not checked for valid UTF-8.
 * On error, `msg` retains fields decoded before the failure, and arena blocks allocated during that call remain used until `memory.clear()`.
-* For single-message decode with `std::span<const T>` repeated fields, pass a `uint8_t[N]` C array, `std::array<uint8_t, N>`, or `std::span<uint8_t>` directly as `memory` (temporary rvalue `std::array`s do not compile, preventing dangling spans). Pass `pb::arena&` when sharing one scratch buffer across multiple `decode` calls or inspecting `memory.used()`.
+* For single-message decode with `std::span<const T>` repeated fields (or when copying views with `zero_copy = false`), pass a `uint8_t[N]` C array, `std::array<uint8_t, N>`, or `std::span<uint8_t>` directly as `memory` (temporary rvalue `std::array`s do not compile, preventing dangling spans). Pass `pb::arena&` when sharing one scratch buffer across multiple `decode` calls or inspecting `memory.used()`.
+* By default (`zero_copy = true`, and always for the 2-argument `decode(in, msg)`), decoded `std::string_view` and `std::span<const uint8_t>` fields point into `in`. Pass `zero_copy = false` to allocate and copy non-empty `std::string_view` and `std::span<const uint8_t>` bytes into `memory` instead so `in` does not need to stay alive after `decode` returns.
 
 > [!WARNING]
-> Decoded `std::string_view` and `std::span<const uint8_t>` fields point into `in`. Decoded `std::span<const T>` repeated fields point into `memory`. Keep `in` and `memory` alive and unchanged for as long as you read `msg`. Fields stored in `pb::string<N>`, `pb::bytes<N>`, `pb::repeated<T, N>`, or `std::array` own their data inside `msg`.
+> Decoded `std::string_view` and `std::span<const uint8_t>` fields point into `in` when `zero_copy` is `true`, and into `memory` when `zero_copy` is `false`. Decoded `std::span<const T>` repeated fields and `const T*` message pointers point into `memory`. Keep `memory` (and `in` when `zero_copy` is `true`) alive and unchanged for as long as you read `msg`. Fields stored in `pb::string<N>`, `pb::bytes<N>`, `pb::repeated<T, N>`, or `std::array` own their data inside `msg`.
 
 ## Type mapping and rules
 
@@ -83,9 +88,9 @@ constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
 | 4- or 8-byte integer (`uint32_t`, `uint64_t`, `int32_t`, `int64_t`) | `pb::int_encoding::FIXED` | `fixed32`, `fixed64`, `sfixed32`, `sfixed64` | Fixed 4- or 8-byte little-endian wire encoding. |
 | `float`, `double` | `VARINT` *(default)* | `float`, `double` | 4- and 8-byte IEEE-754 fixed wire encoding. |
 | `enum`, `enum class` (up to 32 bits) | `VARINT` | `enum` | `int32` on the wire. |
-| `std::string_view` | — | `string` | Zero-copy view into input on decode. |
+| `std::string_view` | — | `string` | Zero-copy view into `in` on decode (or copied into `memory` with `zero_copy = false`). |
 | `pb::string<N>` | — | `string` | Copies up to `N` bytes into the struct plus a trailing `'\0'` (`c_str()`, `view()`, `assign()`, implicit `std::string_view`). |
-| `std::span<const uint8_t>` | — | `bytes` | Zero-copy view into input on decode. |
+| `std::span<const uint8_t>` | — | `bytes` | Zero-copy view into `in` on decode (or copied into `memory` with `zero_copy = false`). |
 | `pb::bytes<N>` | — | `bytes` | Copies up to `N` bytes into the struct (`data()`, `span()`, `assign()`, `push_back()`, implicit `std::span<const uint8_t>`). |
 | `std::array<uint8_t, N>` | — | `bytes` | Fixed length: encodes all `N` bytes; shorter input zero-pads; longer input fails with `CAPACITY_EXCEEDED`. |
 | `std::span<const uint8_t, N>` | — | `bytes` | Encode-only fixed-extent view. |
@@ -211,7 +216,7 @@ Inline `.proto` annotations such as `[(nanopb).max_size = 6]` are not read. Unkn
 | `INVALID_WIRE_TYPE` | `decode` | Wire type is 3, 4, 6, or 7. |
 | `INVALID_TAG` | `decode` | Field number is 0 or exceeds 2^29 - 1. |
 | `CAPACITY_EXCEEDED` | `decode` | Input has more elements or bytes than `pb::repeated`, `pb::bytes`, `pb::string`, or `std::array` holds. |
-| `ARENA_FULL` | `decode` | Scratch memory / `pb::arena` lacks space for a `std::span<const T>` repeated field or `const T*` message pointer. |
+| `ARENA_FULL` | `decode` | Scratch memory / `pb::arena` lacks space for a `std::span<const T>` repeated field, `const T*` message pointer, or `zero_copy = false` view copy. |
 | `OUT_OF_RANGE` | `pb::reader` | Typed `read_varint(T&)` or `read_zigzag(T&)` value is outside the range of `T` (`pb::decode` never returns this; it truncates narrow integers per proto3). |
 | `MAX_DEPTH_EXCEEDED` | `encode`, `decode` | Nested submessage depth exceeds `MICROPB_MAX_DEPTH` (default `32`). |
 
@@ -237,8 +242,8 @@ Proto3 grammar and field-table consistency are enforced by `protoc` and `tools/p
 
 | Configuration (default small-ROM mode) | Arm Cortex-M4 / M33 (`-mthumb`, B) | x86-64 without `.eh_frame` (B) | x86-64 with `.eh_frame` (B) |
 | --- | ---: | ---: | ---: |
-| 16 message types | **4,098** | 6,374 | 7,838 |
-| 32 message types | **4,778** | 7,414 | 8,878 |
+| 16 message types | **4,134** | 6,429 | 7,893 |
+| 32 message types | **4,814** | 7,469 | 8,933 |
 | Each additional 8-field type | **42** | 65 | 65 |
 
 For side-by-side measurements against NanoPB, see [Binary size comparison](#binary-size-comparison).
@@ -476,30 +481,30 @@ Measured on the `size_report` schema (an envelope `oneof` holding 1, 16, or 32 d
 
 | Configuration (`-mcpu=cortex-m4 -mthumb`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (default)** | **3,410 B** | **4,098 B** | **4,778 B** | **42 B** |
-| **MicroPB (`MICROPB_FAST`)** | **4,082 B** | **4,770 B** | **5,450 B** | **42 B** |
+| **MicroPB (default)** | **3,446 B** | **4,134 B** | **4,814 B** | **42 B** |
+| **MicroPB (`MICROPB_FAST`)** | **4,124 B** | **4,812 B** | **5,492 B** | **42 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,150 B | 6,414 B | 7,774 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,210 B | 6,606 B | 8,078 B | 92 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 6,616 B | 7,880 B | 9,240 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 6,676 B | 8,072 B | 9,544 B | 92 B |
 
-*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is `3,412 / 4,100 / 4,780 B` default and `4,082 / 4,770 / 5,450 B` with `MICROPB_FAST` (`42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
+*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is `3,448 / 4,136 / 4,816 B` default and `4,124 / 4,812 / 5,492 B` with `MICROPB_FAST` (`42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
 
-* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, and `pb::oneof` direct tag access make MicroPB smaller than every NanoPB configuration on both base runtime (`1.7–3.3 KB` smaller at 1 type, `3.0–4.8 KB` smaller at 32 types in default mode; `1.1–2.6 KB` / `2.3–4.1 KB` smaller with `MICROPB_FAST`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
+* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, and `pb::oneof` direct tag access make MicroPB smaller than every NanoPB configuration on both base runtime (`1.7–3.2 KB` smaller at 1 type, `3.0–4.7 KB` smaller at 32 types in default mode; `1.0–2.6 KB` / `2.3–4.1 KB` smaller with `MICROPB_FAST`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
 * **External symbols:** `arm-none-eabi-nm -u` shows that MicroPB references only `memcpy`, `memmove`, and `memset` (no 64-bit division helpers or C++ runtime symbols).
 
 #### Linux x86-64 (`GCC 16.2.1 -Os`)
 
 | Configuration (no `.eh_frame`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (default)** | **5,310 B** | **6,374 B** | **7,414 B** | **65 B** |
-| **MicroPB (`MICROPB_FAST`)** | **6,412 B** | **7,476 B** | **8,516 B** | **65 B** |
+| **MicroPB (default)** | **5,365 B** | **6,429 B** | **7,469 B** | **65 B** |
+| **MicroPB (`MICROPB_FAST`)** | **6,467 B** | **7,531 B** | **8,571 B** | **65 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,405 B | 10,029 B | 11,773 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,489 B | 10,366 B | 12,318 B | 122 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 10,413 B | 12,037 B | 13,781 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 10,497 B | 12,374 B | 14,326 B | 122 B |
 
-*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `6,774 / 7,838 / 8,878 B` for MicroPB default, `7,932 / 8,996 / 10,036 B` for MicroPB `MICROPB_FAST`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
+*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `6,829 / 7,893 / 8,933 B` for MicroPB default, `7,987 / 9,051 / 10,091 B` for MicroPB `MICROPB_FAST`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
 
 ### Encode and decode speed comparison
 

@@ -1295,7 +1295,11 @@ template <typename M = arena_lists>
 constexpr bool can_decode_rvalue_scratch = requires( std::span<const uint8_t> in, M& m ) {
 	decode( in, m, std::array<uint8_t, 64>{} );
 };
-static_assert( !can_decode_rvalue_scratch<> );
+template <typename M = text>
+constexpr bool can_decode_rvalue_scratch_copy = requires( std::span<const uint8_t> in, M& m ) {
+	decode( in, m, std::array<uint8_t, 64>{}, false );
+};
+static_assert( !can_decode_rvalue_scratch<> && !can_decode_rvalue_scratch_copy<> );
 
 /// `decode` accepts a `std::span`, a C array, or a `std::array` directly in place of `pb::arena`.
 bool test_scratch_overloads()
@@ -1322,6 +1326,81 @@ bool test_scratch_overloads()
 	uint8_t tiny[4]{};
 	arena_lists fail_msg{};
 	const auto full = decode( bytes_of( in ), fail_msg, tiny );
+	return !full && full.error() == error::ARENA_FULL;
+}
+
+/// With `zero_copy = false`, `std::string_view` and `std::span<const uint8_t>` copy into `memory` instead of `in`.
+bool test_copy_views_to_arena()
+{
+	// Singular string_view ("hi") and span<const uint8_t> ({1, 2, 3}), surviving overwrite of `in`.
+	auto wire_text = vectors::text_short;
+	guarded storage( 128 );
+	pb::arena memory = storage.memory();
+	text copied{};
+	if ( !decode( bytes_of( wire_text ), copied, memory, false ) )
+		return false;
+	wire_text.fill( 0xFF );
+	if ( copied.name != "hi" || !holds_items( copied.data, std::to_array<uint8_t>( { 1, 2, 3 } ) ) ||
+	     !storage.holds( copied.name.data() ) || !storage.holds( copied.data.data() ) || memory.used() != 5 ||
+	     !storage.intact() )
+		return false;
+
+	// Reusing the same `pb::arena` with default `zero_copy = true` points back into `in` and allocates 0 bytes.
+	const auto wire_again = vectors::text_short;
+	text viewed{};
+	if ( !decode( bytes_of( wire_again ), viewed, memory ) )
+		return false;
+	const auto* again_chars = reinterpret_cast<const char*>( wire_again.data() );
+	if ( viewed.name.data() != again_chars + 2 || viewed.data.data() != wire_again.data() + 6 || memory.used() != 5 )
+		return false;
+
+	// Scratch span overload with `zero_copy = false` across nested submessage and `optional` submessage.
+	std::array<uint8_t, 64> wire_outer{};
+	const outer tx_outer{ { 1, "first" }, 2, inner{ 3, "second" }, 4 };
+	const auto n_outer = encode( tx_outer, wire_outer );
+	if ( !n_outer )
+		return false;
+	uint8_t scratch_outer[64]{};
+	outer rx_outer{};
+	if ( !decode( std::span<const uint8_t>( wire_outer ).first( *n_outer ), rx_outer, scratch_outer, false ) )
+		return false;
+	wire_outer.fill( 0xAA );
+	const auto* s_begin = reinterpret_cast<const char*>( scratch_outer );
+	const auto* s_end = s_begin + sizeof scratch_outer;
+	if ( rx_outer.child.label != "first" || !rx_outer.maybe_child || rx_outer.maybe_child->label != "second" ||
+	     rx_outer.child.label.data() < s_begin || rx_outer.child.label.data() >= s_end ||
+	     rx_outer.maybe_child->label.data() < s_begin || rx_outer.maybe_child->label.data() >= s_end )
+		return false;
+
+	// Dynamic `std::span<const std::string_view>` elements also copy their characters into `memory`.
+	std::array<uint8_t, 8> wire_names{ 0x12, 0x02, 'a', 'b', 0x12, 0x02, 'c', 'd' };
+	guarded names_storage( 128 );
+	pb::arena names_mem = names_storage.memory();
+	arena_lists rx_names{};
+	if ( !decode( bytes_of( wire_names ), rx_names, names_mem, false ) )
+		return false;
+	wire_names.fill( 0x00 );
+	if ( !holds_items( rx_names.names, std::to_array<std::string_view>( { "ab", "cd" } ) ) ||
+	     !names_storage.holds( rx_names.names.data() ) || !names_storage.holds( rx_names.names[0].data() ) ||
+	     !names_storage.holds( rx_names.names[1].data() ) || !names_storage.intact() )
+		return false;
+
+	// Explicit 0-length string/bytes inside `optional` sets `data() == nullptr` and needs 0 arena bytes.
+	std::array<uint8_t, 4> wire_empty_opt{ 0x1a, 0x02, 0x12, 0x00 };
+	pb::arena zero_arena( std::span<uint8_t>{} );
+	outer rx_empty_opt{};
+	if ( !decode( bytes_of( wire_empty_opt ), rx_empty_opt, zero_arena, false ) || !rx_empty_opt.maybe_child ||
+	     rx_empty_opt.maybe_child->label.data() != nullptr || !rx_empty_opt.maybe_child->label.empty() )
+		return false;
+
+	// Exact capacity fit (5 bytes) succeeds; 1 byte less (4 bytes) fails with `ARENA_FULL`.
+	uint8_t exact[5]{};
+	text rx_exact{};
+	if ( !decode( bytes_of( vectors::text_short ), rx_exact, exact, false ) || rx_exact.name != "hi" )
+		return false;
+	uint8_t short_buf[4]{};
+	text rx_fail{};
+	const auto full = decode( bytes_of( vectors::text_short ), rx_fail, short_buf, false );
 	return !full && full.error() == error::ARENA_FULL;
 }
 
@@ -1440,6 +1519,7 @@ int main()
 	  test_decode_lists_full() && test_decode_envelope_long() && test_reuse_repeated_message() && test_reuse_oneof() &&
 	  test_decode_empty_message() && test_error_order() && test_reuse_resets_each_kind() && test_partial_result() &&
 	  test_fixed_bytes_last_wins() && test_arena( 0x00 ) && test_arena( 0xA5 ) && test_scratch_overloads() &&
-	  test_owned_buffers() && test_no_arena_needed() && test_same_type_oneof() && test_wide_count_buffers();
+	  test_copy_views_to_arena() && test_owned_buffers() && test_no_arena_needed() && test_same_type_oneof() &&
+	  test_wide_count_buffers();
 	return ok ? 0 : 1;
 }

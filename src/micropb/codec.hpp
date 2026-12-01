@@ -1772,17 +1772,33 @@ inline void decode_value( reader& in, wire_type wire, const value_desc& type, vo
 	switch ( type.kind )
 	{
 		case field_kind::STRING:
-			if ( type.sequence == nullptr )
-			{
-				const std::string_view text( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
-				std::memcpy( value, static_cast<const void*>( &text ), sizeof text );
-				break;
-			}
-			[[fallthrough]];
 		case field_kind::BYTES: {
 			if ( type.sequence == nullptr )
 			{
-				std::memcpy( value, static_cast<const void*>( &bytes ), sizeof bytes );
+				const uint8_t* ptr = bytes.data();
+				const size_t len = bytes.size();
+				if ( memory != nullptr && arena_access::copy_views( *memory ) )
+				{
+					ptr = nullptr;
+					if ( len != 0 )
+					{
+						void* copy = memory->allocate( len, 1 );
+						if ( copy == nullptr )
+							return in.fail( error::ARENA_FULL );
+						std::memcpy( copy, bytes.data(), len );
+						ptr = static_cast<const uint8_t*>( copy );
+					}
+				}
+				if ( type.kind == field_kind::STRING )
+				{
+					const std::string_view text( reinterpret_cast<const char*>( ptr ), len );
+					std::memcpy( value, static_cast<const void*>( &text ), sizeof text );
+				}
+				else
+				{
+					const std::span<const uint8_t> view( ptr, len );
+					std::memcpy( value, static_cast<const void*>( &view ), sizeof view );
+				}
 				break;
 			}
 
@@ -2013,26 +2029,35 @@ template <typename T>
 
 /// Decodes the proto3 message in `in` into `msg` and returns `in.size()`. Resets
 /// `msg` first. On error, `msg` holds the fields that `decode` read before the
-/// error. A `std::string_view` or a `std::span<const uint8_t>` of `msg`
-/// points into `in`. Each `std::span<const T>` repeated field and `const T*`
-/// message pointer is allocated in `memory`. `in` and `memory` must stay valid
-/// while `msg` is in use. When `memory` is too small, returns
-/// `error::ARENA_FULL`. `decode` does not free the blocks of `memory`.
+/// error. When `zero_copy` is `true`, each `std::string_view` and
+/// `std::span<const uint8_t>` of `msg` points into `in`; when `false`, `decode`
+/// copies their bytes into `memory`. Each `std::span<const T>` repeated field
+/// and `const T*` message pointer is allocated in `memory`. `memory` (and `in`
+/// when `zero_copy` is `true`) must stay valid while `msg` is in use. When
+/// `memory` is too small, returns `error::ARENA_FULL`. `decode` does not free
+/// the blocks of `memory`.
 template <typename T>
-[[nodiscard]] std::expected<size_t, error> decode( std::span<const uint8_t> in, T& msg, arena& memory )
+[[nodiscard]] std::expected<size_t, error> decode( std::span<const uint8_t> in,
+                                                   T& msg,
+                                                   arena& memory,
+                                                   bool zero_copy = true )
 {
 	detail::check_decodable<T>();
+	detail::arena_access::set_copy_views( memory, !zero_copy );
 	return detail::decode( detail::value_descriptor<T>::value, in, &msg, &memory );
 }
 
 /// `decode` with caller-owned scratch bytes (`std::span<uint8_t>`, a
-/// `uint8_t[N]` array, or a `std::array<uint8_t, N>`). `in` and
-/// `memory` must stay valid while `msg` is in use.
+/// `uint8_t[N]` array, or a `std::array<uint8_t, N>`). `memory` (and `in` when
+/// `zero_copy` is `true`) must stay valid while `msg` is in use.
 template <typename T>
-[[nodiscard]] std::expected<size_t, error> decode( std::span<const uint8_t> in, T& msg, std::span<uint8_t> memory )
+[[nodiscard]] std::expected<size_t, error> decode( std::span<const uint8_t> in,
+                                                   T& msg,
+                                                   std::span<uint8_t> memory,
+                                                   bool zero_copy = true )
 {
 	arena pool( memory );
-	return decode( in, msg, pool );
+	return decode( in, msg, pool, zero_copy );
 }
 
 /// `decode` for a message without a `std::span<const T>` repeated field or
