@@ -927,6 +927,11 @@ template <typename T, typename U>
 	return a.has_value() && *a == b;
 }
 
+/// Tag type for 1-based `pb::oneof` alternative index `I`.
+template <size_t I>
+struct oneof_tag : std::integral_constant<size_t, I>
+{};
+
 /// Tagged union for proto3 `oneof` fields. Alternatives use 1-based indices
 /// `1..sizeof...(Ts)` in declaration order; `index()` returns `0` when unset.
 /// Does not allocate and requires no `std::monostate`.

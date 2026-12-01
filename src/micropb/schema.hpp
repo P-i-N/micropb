@@ -645,8 +645,8 @@ struct fields_of
 /// Compile-time metadata for a proto3 enum or message type `T`.
 /// Generated enums specialize `pb::traits<E>` with `min` and `max`.
 /// Messages expose `has_max_encoded_size`, `max_encoded_size` (when bounded),
-/// field number constants (`<field>_tag`), and 1-based `oneof` alternative indices
-/// (`<oneof>_<field>`).
+/// field numbers (`field_<field>`), 1-based `oneof` alternative indices
+/// (`index_<oneof>_<field>`), and `pb::oneof_tag` aliases (`tag_<oneof>_<field>`).
 template <typename T>
 struct traits : detail::default_traits<T>
 {};

@@ -35,11 +35,11 @@ struct pb::fields_of<::detail::reader> : pb::field_list<::detail::reader,
 
 template <>
 struct pb::traits<::detail::tag> : pb::detail::message_traits<::detail::tag> {
-    static constexpr uint32_t error_tag = 1;
+    static constexpr uint32_t field_error = 1;
 };
 
 template <>
 struct pb::traits<::detail::reader> : pb::detail::message_traits<::detail::reader> {
-    static constexpr uint32_t tag_tag = 1;
-    static constexpr uint32_t repeated_tag = 2;
+    static constexpr uint32_t field_tag = 1;
+    static constexpr uint32_t field_repeated = 2;
 };

@@ -39,6 +39,6 @@ struct pb::fields_of<::shared::types::Point> : pb::field_list<::shared::types::P
 
 template <>
 struct pb::traits<::shared::types::Point> : pb::detail::message_traits<::shared::types::Point> {
-    static constexpr uint32_t x_tag = 1;
-    static constexpr uint32_t y_tag = 2;
+    static constexpr uint32_t field_x = 1;
+    static constexpr uint32_t field_y = 2;
 };

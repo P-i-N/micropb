@@ -175,16 +175,16 @@ class CoreTest(unittest.TestCase):
 
             template <>
             struct pb::traits<::app::link::Inner> : pb::detail::message_traits<::app::link::Inner> {
-                static constexpr uint32_t x_tag = 1;
+                static constexpr uint32_t field_x = 1;
             };
 
             template <>
             struct pb::traits<::app::link::Outer> : pb::detail::message_traits<::app::link::Outer> {
-                static constexpr uint32_t child_tag = 1;
-                static constexpr uint32_t mode_tag = 2;
-                static constexpr uint32_t name_tag = 3;
-                static constexpr uint32_t data_tag = 4;
-                static constexpr uint32_t delta_tag = 5;
+                static constexpr uint32_t field_child = 1;
+                static constexpr uint32_t field_mode = 2;
+                static constexpr uint32_t field_name = 3;
+                static constexpr uint32_t field_data = 4;
+                static constexpr uint32_t field_delta = 5;
             };
             """))
 
@@ -208,7 +208,7 @@ class CoreTest(unittest.TestCase):
         self.assertNotIn("namespace", text)
         self.assertIn("\n\nstruct m {\n    bool a = false;\n};\n\n// Field lists", text)
         self.assertEqual(field_list(text, "m"), ["a = 1"])
-        self.assertEqual(traits(text, "m"), ["static constexpr uint32_t a_tag = 1;"])
+        self.assertEqual(traits(text, "m"), ["static constexpr uint32_t field_a = 1;"])
 
     def test_includes_only_what_the_header_uses(self):
         text = header("message m {}")
@@ -254,12 +254,14 @@ class CoreTest(unittest.TestCase):
             }
             """)
         self.assertEqual(traits(text, "m"), [
-            "static constexpr uint32_t class_tag = 1;",
-            "static constexpr uint32_t flag_tag = 10;",
-            "static constexpr uint32_t err_tag = 20;",
-            "static constexpr uint32_t code_tag = 536870911;",
-            "static constexpr size_t payload_err = 1;",
-            "static constexpr size_t payload_code = 2;",
+            "static constexpr uint32_t field_class = 1;",
+            "static constexpr uint32_t field_flag = 10;",
+            "static constexpr uint32_t field_err = 20;",
+            "static constexpr uint32_t field_code = 536870911;",
+            "static constexpr size_t index_payload_err = 1;",
+            "static constexpr size_t index_payload_code = 2;",
+            "using tag_payload_err = pb::oneof_tag<1>;",
+            "using tag_payload_code = pb::oneof_tag<2>;",
         ])
 
     def test_enum_traits_min_max(self):
@@ -529,7 +531,8 @@ class StructureTest(unittest.TestCase):
             "pb::map<uint32_t, inner, 2> e = {};",
             "pb::oneof<inner> v = {};",
         ])
-        self.assertIn("static constexpr size_t v_f = 1;", traits(text, "m"))
+        self.assertIn("static constexpr size_t index_v_f = 1;", traits(text, "m"))
+        self.assertIn("using tag_v_f = pb::oneof_tag<1>;", traits(text, "m"))
         self.assertIn("#include <optional>\n", text)
 
     def test_oneof_with_consecutive_numbers(self):
@@ -543,12 +546,14 @@ class StructureTest(unittest.TestCase):
             "pb::oneof<a, b> payload = {};",
             "bool last = false;"])
         self.assertEqual(traits(text, "m"), [
-            "static constexpr uint32_t id_tag = 1;",
-            "static constexpr uint32_t first_tag = 2;",
-            "static constexpr uint32_t second_tag = 3;",
-            "static constexpr uint32_t last_tag = 4;",
-            "static constexpr size_t payload_first = 1;",
-            "static constexpr size_t payload_second = 2;"])
+            "static constexpr uint32_t field_id = 1;",
+            "static constexpr uint32_t field_first = 2;",
+            "static constexpr uint32_t field_second = 3;",
+            "static constexpr uint32_t field_last = 4;",
+            "static constexpr size_t index_payload_first = 1;",
+            "static constexpr size_t index_payload_second = 2;",
+            "using tag_payload_first = pb::oneof_tag<1>;",
+            "using tag_payload_second = pb::oneof_tag<2>;"])
         self.assertEqual(field_list(text, "m"), ["id = 1", "payload = 2/1", "payload = 3/2", "last = 4"])
         self.assertNotIn("#include <variant>\n", text)
 
@@ -583,19 +588,25 @@ class StructureTest(unittest.TestCase):
             "pb::oneof<std::string_view, std::string_view, std::string_view> msg = {};",
             "pb::oneof<int32_t, int32_t, int32_t> delta = {};"])
         self.assertEqual(traits(text, "m"), [
-            "static constexpr uint32_t id_tag = 1;",
-            "static constexpr uint32_t err_tag = 2;",
-            "static constexpr uint32_t info_tag = 3;",
-            "static constexpr uint32_t html_tag = 4;",
-            "static constexpr uint32_t raw_tag = 5;",
-            "static constexpr uint32_t zz_tag = 6;",
-            "static constexpr uint32_t fx_tag = 7;",
-            "static constexpr size_t msg_err = 1;",
-            "static constexpr size_t msg_info = 2;",
-            "static constexpr size_t msg_html = 3;",
-            "static constexpr size_t delta_raw = 1;",
-            "static constexpr size_t delta_zz = 2;",
-            "static constexpr size_t delta_fx = 3;"])
+            "static constexpr uint32_t field_id = 1;",
+            "static constexpr uint32_t field_err = 2;",
+            "static constexpr uint32_t field_info = 3;",
+            "static constexpr uint32_t field_html = 4;",
+            "static constexpr uint32_t field_raw = 5;",
+            "static constexpr uint32_t field_zz = 6;",
+            "static constexpr uint32_t field_fx = 7;",
+            "static constexpr size_t index_msg_err = 1;",
+            "static constexpr size_t index_msg_info = 2;",
+            "static constexpr size_t index_msg_html = 3;",
+            "static constexpr size_t index_delta_raw = 1;",
+            "static constexpr size_t index_delta_zz = 2;",
+            "static constexpr size_t index_delta_fx = 3;",
+            "using tag_msg_err = pb::oneof_tag<1>;",
+            "using tag_msg_info = pb::oneof_tag<2>;",
+            "using tag_msg_html = pb::oneof_tag<3>;",
+            "using tag_delta_raw = pb::oneof_tag<1>;",
+            "using tag_delta_zz = pb::oneof_tag<2>;",
+            "using tag_delta_fx = pb::oneof_tag<3>;"])
         self.assertEqual(field_list(text, "m"), [
             "id = 1", "msg = 2/1", "msg = 3/2", "msg = 4/3",
             "delta = 5/1", "delta = 6/2:ZIGZAG", "delta = 7/3:FIXED"])
@@ -766,21 +777,24 @@ class NameTest(unittest.TestCase):
             "pb::oneof<::mode, int32_t> v = {};"])
 
     def test_oneof_index_name_does_not_shadow_struct_type(self):
-        text = header("message msg_err { int32 x = 1; } message m { msg_err first = 1; oneof msg { string err = 2; } }")
+        text = header("message index_msg_err { int32 x = 1; } message m { index_msg_err first = 1; oneof msg { string err = 2; } }")
         self.assertEqual(members(text, "m"), [
-            "pb::optional<msg_err> first = std::nullopt;",
+            "pb::optional<index_msg_err> first = std::nullopt;",
             "pb::oneof<std::string_view> msg = {};"])
-        self.assertIn("static constexpr size_t msg_err = 1;", traits(text, "m"))
+        self.assertIn("static constexpr size_t index_msg_err = 1;", traits(text, "m"))
+        self.assertIn("using tag_msg_err = pb::oneof_tag<1>;", traits(text, "m"))
 
     def test_oneof_with_a_keyword_name(self):
         text = header("message m { oneof union { int32 a = 1; bool b = 2; } }")
         self.assertEqual(members(text, "m"), [
             "pb::oneof<int32_t, bool> union_ = {};"])
         self.assertEqual(traits(text, "m"), [
-            "static constexpr uint32_t a_tag = 1;",
-            "static constexpr uint32_t b_tag = 2;",
-            "static constexpr size_t union_a = 1;",
-            "static constexpr size_t union_b = 2;"])
+            "static constexpr uint32_t field_a = 1;",
+            "static constexpr uint32_t field_b = 2;",
+            "static constexpr size_t index_union_a = 1;",
+            "static constexpr size_t index_union_b = 2;",
+            "using tag_union_a = pb::oneof_tag<1>;",
+            "using tag_union_b = pb::oneof_tag<2>;"])
         self.assertEqual(field_list(text, "m"), ["union_ = 1/1", "union_ = 2/2"])
 
     def test_keyword_field_name_equal_to_a_type_name_after_the_suffix(self):
@@ -808,11 +822,13 @@ class NumberTest(unittest.TestCase):
             "pb::oneof<bool, float> w = {};",
             "int32_t last = 0;"])
         self.assertEqual(traits(text, "m"), [
-            "static constexpr uint32_t d_tag = 9;",
-            "static constexpr uint32_t e_tag = 4;",
-            "static constexpr uint32_t last_tag = 1;",
-            "static constexpr size_t w_d = 1;",
-            "static constexpr size_t w_e = 2;"])
+            "static constexpr uint32_t field_d = 9;",
+            "static constexpr uint32_t field_e = 4;",
+            "static constexpr uint32_t field_last = 1;",
+            "static constexpr size_t index_w_d = 1;",
+            "static constexpr size_t index_w_e = 2;",
+            "using tag_w_d = pb::oneof_tag<1>;",
+            "using tag_w_e = pb::oneof_tag<2>;"])
         self.assertEqual(field_list(text, "m"), ["w = 9/1", "w = 4/2", "last = 1"])
 
     def test_optional_field_after_a_gap(self):
@@ -953,10 +969,12 @@ class RecursiveTest(unittest.TestCase):
             "pb::oneof<const node*, int32_t> child = {};",
         ])
         self.assertEqual(traits(text, "p::node"), [
-            "static constexpr uint32_t left_tag = 1;",
-            "static constexpr uint32_t leaf_tag = 2;",
-            "static constexpr size_t child_left = 1;",
-            "static constexpr size_t child_leaf = 2;",
+            "static constexpr uint32_t field_left = 1;",
+            "static constexpr uint32_t field_leaf = 2;",
+            "static constexpr size_t index_child_left = 1;",
+            "static constexpr size_t index_child_leaf = 2;",
+            "using tag_child_left = pb::oneof_tag<1>;",
+            "using tag_child_leaf = pb::oneof_tag<2>;",
         ])
 
     def test_mutual_recursion_forward_decl(self):
@@ -1054,10 +1072,8 @@ class ErrorTest(unittest.TestCase):
     def test_two_members_with_the_same_cpp_name(self):
         self.assertIn("a.proto: m: two members have the C++ name class_",
                       error(PROTO3 + "message m { int32 class = 1; oneof class_ { int32 x = 2; } }"))
-        self.assertIn("a.proto: m: two traits have the C++ name a_b_c",
+        self.assertIn("a.proto: m: two traits have the C++ name index_a_b_c",
                       error(PROTO3 + "message m { oneof a { int32 b_c = 1; } oneof a_b { int32 c = 2; } }"))
-        self.assertIn("a.proto: m: two traits have the C++ name max_encoded_size",
-                      error(PROTO3 + "message m { oneof max { int32 encoded_size = 1; } }"))
 
     def test_two_types_with_the_same_flat_name(self):
         self.assertIn("a.proto: two types have the C++ name A_B",

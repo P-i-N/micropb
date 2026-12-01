@@ -155,72 +155,75 @@ struct pb::fields_of<::micropb::test::envelope> : pb::field_list<::micropb::test
 
 template <>
 struct pb::traits<::micropb::test::scalars> : pb::detail::message_traits<::micropb::test::scalars> {
-    static constexpr uint32_t i32_tag = 1;
-    static constexpr uint32_t i64_tag = 2;
-    static constexpr uint32_t u32_tag = 3;
-    static constexpr uint32_t u64_tag = 4;
-    static constexpr uint32_t s32_tag = 5;
-    static constexpr uint32_t s64_tag = 6;
-    static constexpr uint32_t flag_tag = 7;
-    static constexpr uint32_t f_tag = 8;
-    static constexpr uint32_t d_tag = 9;
-    static constexpr uint32_t fx32_tag = 10;
-    static constexpr uint32_t fx64_tag = 11;
-    static constexpr uint32_t sfx32_tag = 12;
-    static constexpr uint32_t sfx64_tag = 13;
-    static constexpr uint32_t c_tag = 14;
-    static constexpr uint32_t i8_tag = 15;
-    static constexpr uint32_t u16_tag = 16;
+    static constexpr uint32_t field_i32 = 1;
+    static constexpr uint32_t field_i64 = 2;
+    static constexpr uint32_t field_u32 = 3;
+    static constexpr uint32_t field_u64 = 4;
+    static constexpr uint32_t field_s32 = 5;
+    static constexpr uint32_t field_s64 = 6;
+    static constexpr uint32_t field_flag = 7;
+    static constexpr uint32_t field_f = 8;
+    static constexpr uint32_t field_d = 9;
+    static constexpr uint32_t field_fx32 = 10;
+    static constexpr uint32_t field_fx64 = 11;
+    static constexpr uint32_t field_sfx32 = 12;
+    static constexpr uint32_t field_sfx64 = 13;
+    static constexpr uint32_t field_c = 14;
+    static constexpr uint32_t field_i8 = 15;
+    static constexpr uint32_t field_u16 = 16;
 };
 
 template <>
 struct pb::traits<::micropb::test::text> : pb::detail::message_traits<::micropb::test::text> {
-    static constexpr uint32_t name_tag = 1;
-    static constexpr uint32_t data_tag = 2;
-    static constexpr uint32_t mac_tag = 3;
+    static constexpr uint32_t field_name = 1;
+    static constexpr uint32_t field_data = 2;
+    static constexpr uint32_t field_mac = 3;
 };
 
 template <>
 struct pb::traits<::micropb::test::inner> : pb::detail::message_traits<::micropb::test::inner> {
-    static constexpr uint32_t x_tag = 1;
-    static constexpr uint32_t label_tag = 2;
+    static constexpr uint32_t field_x = 1;
+    static constexpr uint32_t field_label = 2;
 };
 
 template <>
 struct pb::traits<::micropb::test::outer> : pb::detail::message_traits<::micropb::test::outer> {
-    static constexpr uint32_t child_tag = 1;
-    static constexpr uint32_t maybe_tag = 2;
-    static constexpr uint32_t maybe_child_tag = 3;
-    static constexpr uint32_t gap_tag = 10;
+    static constexpr uint32_t field_child = 1;
+    static constexpr uint32_t field_maybe = 2;
+    static constexpr uint32_t field_maybe_child = 3;
+    static constexpr uint32_t field_gap = 10;
 };
 
 template <>
 struct pb::traits<::micropb::test::lists> : pb::detail::message_traits<::micropb::test::lists> {
-    static constexpr uint32_t ints_tag = 1;
-    static constexpr uint32_t floats_tag = 2;
-    static constexpr uint32_t names_tag = 3;
-    static constexpr uint32_t items_tag = 4;
-    static constexpr uint32_t zz_tag = 5;
+    static constexpr uint32_t field_ints = 1;
+    static constexpr uint32_t field_floats = 2;
+    static constexpr uint32_t field_names = 3;
+    static constexpr uint32_t field_items = 4;
+    static constexpr uint32_t field_zz = 5;
 };
 
 template <>
 struct pb::traits<::micropb::test::pose> : pb::detail::message_traits<::micropb::test::pose> {
-    static constexpr uint32_t pos_tag = 1;
-    static constexpr uint32_t rot_tag = 2;
+    static constexpr uint32_t field_pos = 1;
+    static constexpr uint32_t field_rot = 2;
 };
 
 template <>
 struct pb::traits<::micropb::test::ping> : pb::detail::message_traits<::micropb::test::ping> {
-    static constexpr uint32_t seq_tag = 1;
+    static constexpr uint32_t field_seq = 1;
 };
 
 template <>
 struct pb::traits<::micropb::test::envelope> : pb::detail::message_traits<::micropb::test::envelope> {
-    static constexpr uint32_t id_tag = 1;
-    static constexpr uint32_t pose_tag = 2;
-    static constexpr uint32_t ping_tag = 3;
-    static constexpr uint32_t text_tag = 4;
-    static constexpr size_t payload_pose = 1;
-    static constexpr size_t payload_ping = 2;
-    static constexpr size_t payload_text = 3;
+    static constexpr uint32_t field_id = 1;
+    static constexpr uint32_t field_pose = 2;
+    static constexpr uint32_t field_ping = 3;
+    static constexpr uint32_t field_text = 4;
+    static constexpr size_t index_payload_pose = 1;
+    static constexpr size_t index_payload_ping = 2;
+    static constexpr size_t index_payload_text = 3;
+    using tag_payload_pose = pb::oneof_tag<1>;
+    using tag_payload_ping = pb::oneof_tag<2>;
+    using tag_payload_text = pb::oneof_tag<3>;
 };

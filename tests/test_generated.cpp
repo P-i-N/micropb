@@ -40,18 +40,24 @@ static_assert( std::is_same_v<decltype( features::Calibration::gains ), std::arr
 static_assert( std::is_same_v<decltype( features::Batch::slots ), std::span<const features::Device_Slot>> );
 static_assert( std::is_same_v<decltype( features::Batch::blob ), std::span<const uint8_t>> );
 
-// Generated field tag and oneof index constants under `pb::traits<T>`.
-static_assert( pb::traits<gen::scalars>::i32_tag == 1 && pb::traits<gen::scalars>::u16_tag == 16 );
-static_assert( pb::traits<gen::envelope>::id_tag == 1 && pb::traits<gen::envelope>::pose_tag == 2 &&
-               pb::traits<gen::envelope>::ping_tag == 3 && pb::traits<gen::envelope>::text_tag == 4 &&
-               pb::traits<gen::envelope>::payload_pose == 1 && pb::traits<gen::envelope>::payload_ping == 2 &&
-               pb::traits<gen::envelope>::payload_text == 3 );
-static_assert( pb::traits<features::Device>::class_tag == 1 && pb::traits<features::Device>::serial_tag == 10 &&
-               pb::traits<features::Device>::code_tag == 20 && pb::traits<features::Device>::text_tag == 22 &&
-               pb::traits<features::Device>::moved_tag == 25 && pb::traits<features::Device>::ready_tag == 26 &&
-               pb::traits<features::Device>::event_code == 1 && pb::traits<features::Device>::event_text == 2 &&
-               pb::traits<features::Device>::event_moved == 3 );
-static_assert( pb::traits<::detail::reader>::tag_tag == 1 && pb::traits<::detail::reader>::repeated_tag == 2 );
+// Generated field number, oneof index, and oneof tag traits under `pb::traits<T>`.
+static_assert( pb::traits<gen::scalars>::field_i32 == 1 && pb::traits<gen::scalars>::field_u16 == 16 );
+static_assert( pb::traits<gen::envelope>::field_id == 1 && pb::traits<gen::envelope>::field_pose == 2 &&
+               pb::traits<gen::envelope>::field_ping == 3 && pb::traits<gen::envelope>::field_text == 4 &&
+               pb::traits<gen::envelope>::index_payload_pose == 1 &&
+               pb::traits<gen::envelope>::index_payload_ping == 2 &&
+               pb::traits<gen::envelope>::index_payload_text == 3 &&
+               std::is_same_v<pb::traits<gen::envelope>::tag_payload_pose, pb::oneof_tag<1>> &&
+               std::is_same_v<pb::traits<gen::envelope>::tag_payload_ping, pb::oneof_tag<2>> &&
+               std::is_same_v<pb::traits<gen::envelope>::tag_payload_text, pb::oneof_tag<3>> );
+static_assert( pb::traits<features::Device>::field_class == 1 && pb::traits<features::Device>::field_serial == 10 &&
+               pb::traits<features::Device>::field_code == 20 && pb::traits<features::Device>::field_text == 22 &&
+               pb::traits<features::Device>::field_moved == 25 && pb::traits<features::Device>::field_ready == 26 &&
+               pb::traits<features::Device>::index_event_code == 1 &&
+               pb::traits<features::Device>::index_event_text == 2 &&
+               pb::traits<features::Device>::index_event_moved == 3 &&
+               std::is_same_v<pb::traits<features::Device>::tag_event_code, pb::oneof_tag<1>> );
+static_assert( pb::traits<::detail::reader>::field_tag == 1 && pb::traits<::detail::reader>::field_repeated == 2 );
 
 // Generated enum min/max traits under `pb::traits<E>`.
 static_assert( pb::traits<gen::color>::min == gen::color::NEG && pb::traits<gen::color>::max == gen::color::BLUE );
@@ -320,20 +326,20 @@ bool test_duplicate_oneof()
 	constexpr std::array<uint8_t, 7> html_wire{ 0x08, 0x07, 0x22, 0x03, 0x3c, 0x62, 0x3e };
 
 	using log_traits = pb::traits<features::Log>;
-	const features::Log err{ .id = 7, .msg{ std::in_place_index<log_traits::msg_err>, "bad" } };
+	const features::Log err{ .id = 7, .msg{ std::in_place_index<log_traits::index_msg_err>, "bad" } };
 	features::Log info{ .id = 7 };
-	info.msg.emplace<log_traits::msg_info>( "ok" );
+	info.msg.emplace<log_traits::index_msg_info>( "ok" );
 	features::Log html{ .id = 7 };
-	html.msg.emplace<log_traits::msg_html>( "<b>" );
+	html.msg.emplace<log_traits::index_msg_html>( "<b>" );
 
 	features::Log rx{};
 	if ( !pb::decode( std::span<const uint8_t>( html_wire ), rx ) )
 		return false;
-	const auto* html_text = pb::get_if<log_traits::msg_html>( &rx.msg );
+	const auto* html_text = pb::get_if<log_traits::index_msg_html>( &rx.msg );
 
 	return encodes_to( err, err_wire ) && encodes_to( info, info_wire ) && encodes_to( html, html_wire ) &&
 	       round_trips<features::Log>( err_wire ) && round_trips<features::Log>( info_wire ) && rx.id == 7 &&
-	       rx.msg.index() == log_traits::msg_html && html_text && *html_text == "<b>";
+	       rx.msg.index() == log_traits::index_msg_html && html_text && *html_text == "<b>";
 }
 
 /// Worst-case values of bounded generated messages hit `pb::traits<T>::max_encoded_size` exactly.

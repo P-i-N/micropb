@@ -163,77 +163,85 @@ struct pb::fields_of<::features::Log> : pb::field_list<::features::Log,
 
 template <>
 struct pb::traits<::features::Device_Slot> : pb::detail::message_traits<::features::Device_Slot> {
-    static constexpr uint32_t index_tag = 1;
-    static constexpr uint32_t key_tag = 2;
+    static constexpr uint32_t field_index = 1;
+    static constexpr uint32_t field_key = 2;
 };
 
 template <>
 struct pb::traits<::features::limits> : pb::detail::message_traits<::features::limits> {
-    static constexpr uint32_t low_tag = 1;
-    static constexpr uint32_t high_tag = 2;
+    static constexpr uint32_t field_low = 1;
+    static constexpr uint32_t field_high = 2;
 };
 
 template <>
 struct pb::traits<::features::Device> : pb::detail::message_traits<::features::Device> {
-    static constexpr uint32_t class_tag = 1;
-    static constexpr uint32_t state_tag = 2;
-    static constexpr uint32_t limits_tag = 3;
-    static constexpr uint32_t backup_tag = 4;
-    static constexpr uint32_t serial_tag = 10;
-    static constexpr uint32_t offset_tag = 11;
-    static constexpr uint32_t token_tag = 12;
-    static constexpr uint32_t spare_tag = 13;
-    static constexpr uint32_t slots_tag = 14;
-    static constexpr uint32_t history_tag = 15;
-    static constexpr uint32_t trims_tag = 16;
-    static constexpr uint32_t trim_delta_tag = 17;
-    static constexpr uint32_t history_delta_tag = 18;
-    static constexpr uint32_t code_tag = 20;
-    static constexpr uint32_t text_tag = 22;
-    static constexpr uint32_t moved_tag = 25;
-    static constexpr uint32_t ready_tag = 26;
-    static constexpr size_t event_code = 1;
-    static constexpr size_t event_text = 2;
-    static constexpr size_t event_moved = 3;
+    static constexpr uint32_t field_class = 1;
+    static constexpr uint32_t field_state = 2;
+    static constexpr uint32_t field_limits = 3;
+    static constexpr uint32_t field_backup = 4;
+    static constexpr uint32_t field_serial = 10;
+    static constexpr uint32_t field_offset = 11;
+    static constexpr uint32_t field_token = 12;
+    static constexpr uint32_t field_spare = 13;
+    static constexpr uint32_t field_slots = 14;
+    static constexpr uint32_t field_history = 15;
+    static constexpr uint32_t field_trims = 16;
+    static constexpr uint32_t field_trim_delta = 17;
+    static constexpr uint32_t field_history_delta = 18;
+    static constexpr uint32_t field_code = 20;
+    static constexpr uint32_t field_text = 22;
+    static constexpr uint32_t field_moved = 25;
+    static constexpr uint32_t field_ready = 26;
+    static constexpr size_t index_event_code = 1;
+    static constexpr size_t index_event_text = 2;
+    static constexpr size_t index_event_moved = 3;
+    using tag_event_code = pb::oneof_tag<1>;
+    using tag_event_text = pb::oneof_tag<2>;
+    using tag_event_moved = pb::oneof_tag<3>;
 };
 
 template <>
 struct pb::traits<::features::Frame> : pb::detail::message_traits<::features::Frame> {
-    static constexpr uint32_t device_tag = 1;
-    static constexpr uint32_t slot_tag = 2;
-    static constexpr uint32_t origin_tag = 3;
-    static constexpr uint32_t unit_tag = 4;
-    static constexpr uint32_t mode_tag = 5;
+    static constexpr uint32_t field_device = 1;
+    static constexpr uint32_t field_slot = 2;
+    static constexpr uint32_t field_origin = 3;
+    static constexpr uint32_t field_unit = 4;
+    static constexpr uint32_t field_mode = 5;
 };
 
 template <>
 struct pb::traits<::features::Calibration> : pb::detail::message_traits<::features::Calibration> {
-    static constexpr uint32_t gains_tag = 1;
-    static constexpr uint32_t id_tag = 2;
+    static constexpr uint32_t field_gains = 1;
+    static constexpr uint32_t field_id = 2;
 };
 
 template <>
 struct pb::traits<::features::Batch> : pb::detail::message_traits<::features::Batch> {
-    static constexpr uint32_t slots_tag = 1;
-    static constexpr uint32_t deltas_tag = 2;
-    static constexpr uint32_t blob_tag = 3;
+    static constexpr uint32_t field_slots = 1;
+    static constexpr uint32_t field_deltas = 2;
+    static constexpr uint32_t field_blob = 3;
 };
 
 template <>
 struct pb::traits<::features::Report> : pb::detail::message_traits<::features::Report> {
-    static constexpr uint32_t code_tag = 1;
-    static constexpr uint32_t batch_tag = 2;
-    static constexpr size_t body_code = 1;
-    static constexpr size_t body_batch = 2;
+    static constexpr uint32_t field_code = 1;
+    static constexpr uint32_t field_batch = 2;
+    static constexpr size_t index_body_code = 1;
+    static constexpr size_t index_body_batch = 2;
+    using tag_body_code = pb::oneof_tag<1>;
+    using tag_body_batch = pb::oneof_tag<2>;
 };
 
 template <>
 struct pb::traits<::features::Log> : pb::detail::message_traits<::features::Log> {
-    static constexpr uint32_t id_tag = 1;
-    static constexpr uint32_t err_tag = 2;
-    static constexpr uint32_t info_tag = 3;
-    static constexpr uint32_t html_tag = 4;
-    static constexpr size_t msg_err = 1;
-    static constexpr size_t msg_info = 2;
-    static constexpr size_t msg_html = 3;
+    static constexpr uint32_t field_id = 1;
+    static constexpr uint32_t field_err = 2;
+    static constexpr uint32_t field_info = 3;
+    static constexpr uint32_t field_html = 4;
+    static constexpr size_t index_msg_err = 1;
+    static constexpr size_t index_msg_info = 2;
+    static constexpr size_t index_msg_html = 3;
+    using tag_msg_err = pb::oneof_tag<1>;
+    using tag_msg_info = pb::oneof_tag<2>;
+    using tag_msg_html = pb::oneof_tag<3>;
 };

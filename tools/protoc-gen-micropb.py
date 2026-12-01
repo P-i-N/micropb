@@ -579,11 +579,11 @@ class Header:
                 raise self.error(f"{message.proto_name}: two members have the C++ name {cname}")
         member_names = set(all_names)
 
-        trait_lines, trait_names = [], []
+        field_lines, index_lines, tag_lines, trait_names = [], [], [], []
         for field in desc.field:
-            cname = ident(f"{field.name}_tag")
+            cname = ident(f"field_{field.name}")
             trait_names.append(cname)
-            trait_lines.append(f"    static constexpr uint32_t {cname} = {field.number};")
+            field_lines.append(f"    static constexpr uint32_t {cname} = {field.number};")
 
         lines, entries, done = [], [], set()  # an entry: member name, field number, alternative index, encoding
         for field in desc.field:
@@ -613,13 +613,16 @@ class Header:
                 name = desc.oneof_decl[index].name
                 types = [self.field_type(message, other, member_names) for other in group]
                 for position, other in enumerate(group, 1):
-                    const_name = ident(f"{name}_{other.name}")
-                    trait_names.append(const_name)
-                    trait_lines.append(f"    static constexpr size_t {const_name} = {position};")
+                    idx_name = ident(f"index_{name}_{other.name}")
+                    tag_name = ident(f"tag_{name}_{other.name}")
+                    trait_names += [idx_name, tag_name]
+                    index_lines.append(f"    static constexpr size_t {idx_name} = {position};")
+                    tag_lines.append(f"    using {tag_name} = pb::oneof_tag<{position}>;")
                 lines.append(f"    pb::oneof<{', '.join(types)}> {ident(name)} = {{}};")
                 entries += [(ident(name), other.number, position, ENCODINGS.get(other.type))
                             for position, other in enumerate(group, 1)]
 
+        trait_lines = field_lines + index_lines + tag_lines
         for cname in trait_names:
             if cname in ("has_max_encoded_size", "max_encoded_size") or trait_names.count(cname) > 1:
                 raise self.error(f"{message.proto_name}: two traits have the C++ name {cname}")

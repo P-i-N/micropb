@@ -57,9 +57,9 @@ struct Reading
 
 } // namespace sensor
 
-// Generated compile-time traits (field tags, oneof indices, enum min/max, max_encoded_size):
+// Generated compile-time traits (field numbers, oneof indices & tags, enum min/max, max_encoded_size):
 // pb::traits<sensor::Mode>::min / ::max
-// pb::traits<sensor::Reading>::id_tag, ::detail_uptime_s, ::has_max_encoded_size, ::max_encoded_size
+// pb::traits<sensor::Reading>::field_id, ::index_detail_uptime_s, ::tag_detail_uptime_s, ::has_max_encoded_size, ::max_encoded_size
 ```
 
 Encode, size, and decode any message with three functions (`pb::encode`, `pb::decode`, `pb::encoded_size`):
@@ -178,7 +178,7 @@ void on_packet( std::span<const uint8_t> packet )
 
 ```cpp
 template <typename T>
-struct pb::traits; // messages: <field>_tag, <oneof>_<field>, has_max_encoded_size, max_encoded_size; enums: min, max
+struct pb::traits; // messages: field_<field>, index_<oneof>_<field>, tag_<oneof>_<field>, has_max_encoded_size, max_encoded_size; enums: min, max
 
 template <typename T>
 [[nodiscard]] size_t pb::encoded_size( const T& msg );
