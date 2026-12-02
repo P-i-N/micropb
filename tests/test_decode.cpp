@@ -207,6 +207,11 @@ struct same_type_oneof
 	pb::oneof<inner, inner> sub = {};
 };
 
+struct view_map
+{
+	pb::map<std::string_view, std::string_view, 4> tags = {};
+};
+
 } // namespace
 
 template <>
@@ -333,6 +338,11 @@ struct pb::fields_of<same_type_oneof>
       pb::field_at<decltype( same_type_oneof::delta ), 7, offsetof( same_type_oneof, delta ), 3, pb::int_encoding::FIXED>,
       pb::field_at<decltype( same_type_oneof::sub ), 8, offsetof( same_type_oneof, sub ), 1>,
       pb::field_at<decltype( same_type_oneof::sub ), 9, offsetof( same_type_oneof, sub ), 2>>
+{};
+
+template <>
+struct pb::fields_of<view_map>
+  : pb::field_list<view_map, pb::field_at<decltype( view_map::tags ), 1, offsetof( view_map, tags )>>
 {};
 
 namespace {
@@ -1391,6 +1401,26 @@ bool test_copy_views_to_arena()
 	outer rx_empty_opt{};
 	if ( !decode( bytes_of( wire_empty_opt ), rx_empty_opt, zero_arena, false ) || !rx_empty_opt.maybe_child ||
 	     rx_empty_opt.maybe_child->label.data() != nullptr || !rx_empty_opt.maybe_child->label.empty() )
+		return false;
+
+	// `pb::map` view keys and values copy into `memory` when `zero_copy` is `false` (including runtime `bool`).
+	view_map tx_map{};
+	if ( !tx_map.tags.insert_or_assign( "k1", "val1" ) )
+		return false;
+	std::array<uint8_t, 32> wire_map{};
+	const auto n_map = encode( tx_map, wire_map );
+	if ( !n_map )
+		return false;
+	guarded map_storage( 32 );
+	pb::arena map_mem = map_storage.memory();
+	view_map rx_map{};
+	volatile bool runtime_zero_copy = false;
+	if ( !decode( std::span<const uint8_t>( wire_map ).first( *n_map ), rx_map, map_mem, runtime_zero_copy ) )
+		return false;
+	wire_map.fill( 0xFF );
+	const auto* val = rx_map.tags.find( "k1" );
+	if ( val == nullptr || *val != "val1" || !map_storage.holds( rx_map.tags.data()[0].key.data() ) ||
+	     !map_storage.holds( val->data() ) || !map_storage.intact() )
 		return false;
 
 	// Exact capacity fit (5 bytes) succeeds; 1 byte less (4 bytes) fails with `ARENA_FULL`.

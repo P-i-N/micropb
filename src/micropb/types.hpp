@@ -144,9 +144,6 @@ struct sequence_access;
 /// Gives the codec the `_storage` and `_index` members of `oneof`.
 struct oneof_access;
 
-/// Gives the codec the `_copy_views` flag of `arena`.
-struct arena_access;
-
 /// Gives `pb::match` the `_storage` member of `oneof`.
 struct match_access;
 
@@ -1447,21 +1444,10 @@ struct arena
 	}
 
 private:
-	friend struct detail::arena_access;
-
 	std::span<uint8_t> _storage;
 	size_t _used = 0;
-	bool _copy_views = false;
 };
 
-namespace detail {
-
-struct arena_access
-{
-	[[nodiscard]] static constexpr bool copy_views( const arena& a ) noexcept { return a._copy_views; }
-	static constexpr void set_copy_views( arena& a, bool copy_views ) noexcept { a._copy_views = copy_views; }
-};
-
-} // namespace detail
+static_assert( sizeof( arena ) == sizeof( std::span<uint8_t> ) + sizeof( size_t ) );
 
 } // namespace pb
