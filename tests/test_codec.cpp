@@ -233,13 +233,12 @@ bool test_block_bound()
 	constexpr std::array<uint8_t, 1> value{ 0x05 };
 	const pb::field_key key{ 1, pb::wire_type::VARINT };
 
-	const d::decode_arena ctx{ &memory, nullptr };
-	pb::reader record( value );
-	d::decode_repeated( record, key, desc, &view, ctx );
-	pb::reader element( value );
-	d::decode_element( element, key.type, desc, &view, ctx );
-	return record.failed() && record.status().error() == pb::error::ARENA_FULL && element.failed() &&
-	       element.status().error() == pb::error::TRUNCATED && memory.used() == 0 && view.data() == first &&
+	d::decode_context record{ pb::reader( value ), &memory, nullptr };
+	d::decode_repeated( record, key, desc, &view );
+	d::decode_context element{ pb::reader( value ), &memory, nullptr };
+	d::decode_element( element, key.type, desc, &view );
+	return record.in.failed() && record.in.status().error() == pb::error::ARENA_FULL && element.in.failed() &&
+	       element.in.status().error() == pb::error::TRUNCATED && memory.used() == 0 && view.data() == first &&
 	       view.size() == 2;
 }
 

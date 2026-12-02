@@ -159,22 +159,25 @@ using sequence_binder = void ( * )( void* sequence, void* data, size_t count );
 /// Makes a value-initialized element at `item`.
 using item_constructor = void ( * )( void* item );
 
+struct decode_context;
+
 /// Makes space in the arena block of a span for the elements of a record (`reserve`).
 using sequence_reserver =
-  bool ( * )( reader& in, field_key key, const sequence_desc& sequence, void* value, arena* memory );
+  bool ( * )( decode_context& ctx, field_key key, const sequence_desc& sequence, void* value );
 
-/// Copies a string or bytes view into `memory`. Null when `zero_copy` is `true`.
-using view_copier = bool ( * )( reader& in, arena& memory, std::span<const uint8_t>& bytes );
-
-struct decode_arena
-{
-	arena* memory;
-	view_copier copy_view;
-};
+/// Copies a string or bytes view into `ctx.memory`. Null when `zero_copy` is `true`.
+using view_copier = bool ( * )( decode_context& ctx, std::span<const uint8_t>& bytes );
 
 /// Decodes one `pb::kv_pair` record and upserts it into a `pb::map`.
 using map_decoder =
-  void ( * )( reader& in, wire_type wire, const sequence_desc& sequence, void* value, const decode_arena& ctx );
+  void ( * )( decode_context& ctx, wire_type wire, const sequence_desc& sequence, void* value );
+
+struct decode_context
+{
+	reader in;
+	arena* memory;
+	view_copier copy_view;
+};
 
 inline constexpr uint16_t message_always_emit = 0x8000u;
 
@@ -320,20 +323,19 @@ template <typename T>
 ////////////////////////////////////////////////////////////////////////////////
 
 [[nodiscard]] inline bool reserve(
-  reader& in, field_key key, const sequence_desc& sequence, void* value, arena* memory );
-inline void decode_value( reader& in, wire_type wire, const value_desc& type, void* value, const decode_arena& ctx );
+  decode_context& ctx, field_key key, const sequence_desc& sequence, void* value );
+inline void decode_value( decode_context& ctx, wire_type wire, const value_desc& type, void* value );
 
 /// Decodes one `pb::kv_pair` record and upserts it into a `pb::map`.
 template <typename M>
-void decode_map_entry(
-  reader& in, wire_type wire, const sequence_desc& sequence, void* value, const decode_arena& ctx )
+void decode_map_entry( decode_context& ctx, wire_type wire, const sequence_desc& sequence, void* value )
 {
 	typename M::value_type entry{};
-	decode_value( in, wire, *sequence.element, &entry, ctx );
-	if ( in.failed() )
+	decode_value( ctx, wire, *sequence.element, &entry );
+	if ( ctx.in.failed() )
 		return;
 	if ( !static_cast<M*>( value )->insert_or_assign( entry.key, entry.value ) )
-		in.fail( error::CAPACITY_EXCEEDED );
+		ctx.in.fail( error::CAPACITY_EXCEEDED );
 }
 
 template <typename S>
@@ -1549,11 +1551,11 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 }
 
 /// Makes space in the arena block of the span at `value` for the elements of
-/// the record at `in`. When the block is too small, takes a new block for the
-/// items and for all elements of the field from this record to the end of the
-/// message. `false` when the arena is full.
+/// the record at `ctx.in`. When the block is too small, takes a new block for
+/// the items and for all elements of the field from this record to the end of
+/// the message. `false` when the arena is full.
 [[nodiscard]] inline bool reserve(
-  reader& in, field_key key, const sequence_desc& sequence, void* value, arena* memory )
+  decode_context& ctx, field_key key, const sequence_desc& sequence, void* value )
 {
 	// Only a span that `decode` did not bind can have more items than its block.
 	const sequence_view items = view_of( sequence, value );
@@ -1561,6 +1563,7 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 	if ( items.count > capacity )
 		return false;
 
+	reader& in = ctx.in;
 	reader record = in;
 	const size_t needed = count_record( record, key.type, sequence );
 	if ( record.failed() )
@@ -1570,20 +1573,20 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 	}
 	if ( needed <= capacity - items.count )
 		return true;
-	return grow( sequence, value, items, items.count + count_elements( in, key, sequence ), memory );
+	return grow( sequence, value, items, items.count + count_elements( in, key, sequence ), ctx.memory );
 }
 
-/// Reads one element from `in` into the next free item of the sequence at
+/// Reads one element from `ctx.in` into the next free item of the sequence at
 /// `value`. A full sequence is an error: the function examines the capacity
 /// before it reads the element. A full span block means that the count of the
 /// elements was too small, thus the input is not valid. The item starts from
 /// its initial state: records of a repeated field do not merge.
-inline void decode_element(
-  reader& in, wire_type wire, const sequence_desc& sequence, void* value, const decode_arena& ctx )
+inline void decode_element( decode_context& ctx, wire_type wire, const sequence_desc& sequence, void* value )
 {
 	if ( is_map_storage( sequence.storage ) )
-		return sequence.map_decode( in, wire, sequence, value, ctx );
+		return sequence.map_decode( ctx, wire, sequence, value );
 
+	reader& in = ctx.in;
 	const sequence_view items = view_of( sequence, value );
 	const span_desc* span = sequence.storage == sequence_storage::ACCESSOR ? sequence.span : nullptr;
 	const bool bound = span != nullptr && span->bind != nullptr;
@@ -1595,7 +1598,7 @@ inline void decode_element(
 	if ( span != nullptr && span->construct != nullptr )
 		span->construct( item );
 	reset_value( *sequence.element, item );
-	decode_value( in, wire, *sequence.element, item, ctx );
+	decode_value( ctx, wire, *sequence.element, item );
 	if ( in.failed() )
 		return;
 
@@ -1697,11 +1700,11 @@ inline void decode_packed_scalars( reader& in, const sequence_desc& sequence, vo
 
 /// Reads one record of a repeated field. A scalar element can be a packed
 /// record or a single value, also mixed in one message.
-inline void decode_repeated(
-  reader& in, field_key key, const sequence_desc& sequence, void* value, const decode_arena& ctx )
+inline void decode_repeated( decode_context& ctx, field_key key, const sequence_desc& sequence, void* value )
 {
+	reader& in = ctx.in;
 	if ( sequence.storage == sequence_storage::ACCESSOR && sequence.span->reserve != nullptr &&
-	     !sequence.span->reserve( in, key, sequence, value, ctx.memory ) )
+	     !sequence.span->reserve( ctx, key, sequence, value ) )
 		return in.fail( error::ARENA_FULL );
 
 	const value_desc& element = *sequence.element;
@@ -1711,15 +1714,15 @@ inline void decode_repeated(
 #ifdef MICROPB_FAST
 		decode_packed_scalars( in, sequence, value );
 #else
-		reader packed( in.read_length_delimited() );
-		while ( !packed.empty() )
-			decode_element( packed, elem_wire, sequence, value, ctx );
-		in.absorb( packed );
+		decode_context packed{ reader( in.read_length_delimited() ), ctx.memory, ctx.copy_view };
+		while ( !packed.in.empty() )
+			decode_element( packed, elem_wire, sequence, value );
+		in.absorb( packed.in );
 #endif
 	}
 	else if ( key.type == elem_wire )
 	{
-		decode_element( in, key.type, sequence, value, ctx );
+		decode_element( ctx, key.type, sequence, value );
 	}
 	else
 	{
@@ -1727,15 +1730,15 @@ inline void decode_repeated(
 	}
 }
 
-[[nodiscard]] inline bool copy_view( reader& in, arena& memory, std::span<const uint8_t>& bytes )
+[[nodiscard]] inline bool copy_view( decode_context& ctx, std::span<const uint8_t>& bytes )
 {
 	const uint8_t* ptr = nullptr;
 	if ( !bytes.empty() )
 	{
-		void* copy = memory.allocate( bytes.size(), 1 );
+		void* copy = ctx.memory->allocate( bytes.size(), 1 );
 		if ( copy == nullptr )
 		{
-			in.fail( error::ARENA_FULL );
+			ctx.in.fail( error::ARENA_FULL );
 			return false;
 		}
 		std::memcpy( copy, bytes.data(), bytes.size() );
@@ -1745,13 +1748,14 @@ inline void decode_repeated(
 	return true;
 }
 
-inline void decode_message( reader& in, const value_desc& message, void* object, const decode_arena& ctx );
+inline void decode_message( decode_context& ctx, const value_desc& message, void* object );
 
 /// Reads the value of one field that is not repeated into `value`. The function
 /// skips a field with the wrong wire type, as an unknown field. A read that
 /// fails does not change a scalar, a string or a bytes field.
-inline void decode_value( reader& in, wire_type wire, const value_desc& type, void* value, const decode_arena& ctx )
+inline void decode_value( decode_context& ctx, wire_type wire, const value_desc& type, void* value )
 {
+	reader& in = ctx.in;
 	if ( wire != wire_of( type ) )
 		return in.skip( wire );
 
@@ -1793,7 +1797,7 @@ inline void decode_value( reader& in, wire_type wire, const value_desc& type, vo
 		}
 		if ( fresh )
 			reset_value( *inner, held );
-		return decode_value( in, wire, *inner, held, ctx );
+		return decode_value( ctx, wire, *inner, held );
 	}
 
 	// All other kinds are length-delimited. The bytes are a view into the input.
@@ -1807,7 +1811,7 @@ inline void decode_value( reader& in, wire_type wire, const value_desc& type, vo
 		case field_kind::BYTES: {
 			if ( type.sequence == nullptr )
 			{
-				if ( ctx.copy_view != nullptr && !ctx.copy_view( in, *ctx.memory, bytes ) )
+				if ( ctx.copy_view != nullptr && !ctx.copy_view( ctx, bytes ) )
 					return;
 				if ( type.kind == field_kind::STRING )
 				{
@@ -1845,9 +1849,9 @@ inline void decode_value( reader& in, wire_type wire, const value_desc& type, vo
 				break;
 			}
 			// The codec does not reset the message: a second occurrence merges into the first.
-			reader part = depth_access::nested( in, bytes );
-			decode_message( part, type, value, ctx );
-			in.absorb( part );
+			decode_context nested{ depth_access::nested( in, bytes ), ctx.memory, ctx.copy_view };
+			decode_message( nested, type, value );
+			in.absorb( nested.in );
 			break;
 		}
 		default: break;
@@ -1923,11 +1927,12 @@ inline void decode_value( reader& in, wire_type wire, const value_desc& type, vo
 }
 #endif
 
-/// Reads all fields of `in` into the message at `object`, until the end of
+/// Reads all fields of `ctx.in` into the message at `object`, until the end of
 /// the input or the first error. Does not reset the message: a field that
 /// occurs again changes the value that is there.
-inline void decode_message( reader& in, const value_desc& message, void* object, const decode_arena& ctx )
+inline void decode_message( decode_context& ctx, const value_desc& message, void* object )
 {
+	reader& in = ctx.in;
 	const value_desc* const* subs = message_subs( message );
 	const uint16_t* words = message_words( message );
 	const size_t total_words = message_word_count( message );
@@ -1973,12 +1978,12 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 		const value_desc type = resolve_type( subs, field );
 		if ( type.kind == field_kind::REPEATED )
 		{
-			decode_repeated( in, key, *type.sequence, member, ctx );
+			decode_repeated( ctx, key, *type.sequence, member );
 			continue;
 		}
 		if ( field.alternative == 0 )
 		{
-			decode_value( in, key.type, type, member, ctx );
+			decode_value( ctx, key.type, type, member );
 			continue;
 		}
 
@@ -1998,19 +2003,19 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 			set_oneof_index( type, member, field.alternative );
 			reset_value( alternative, member );
 		}
-		decode_value( in, key.type, alternative, member, ctx );
+		decode_value( ctx, key.type, alternative, member );
 	}
 }
 
 [[nodiscard]] inline std::expected<size_t, error> decode_root(
-  const value_desc& message, std::span<const uint8_t> in, void* object, const decode_arena& ctx )
+  const value_desc& message, std::span<const uint8_t> in, void* object, arena* memory, view_copier copy )
 {
 	reset_message( message, object );
 
-	reader source( in );
-	decode_message( source, message, object, ctx );
-	if ( source.failed() )
-		return std::unexpected( source.status().error() );
+	decode_context ctx{ reader( in ), memory, copy };
+	decode_message( ctx, message, object );
+	if ( ctx.in.failed() )
+		return std::unexpected( ctx.in.status().error() );
 	return in.size();
 }
 
@@ -2018,13 +2023,13 @@ inline void decode_message( reader& in, const value_desc& message, void* object,
 MICROPB_ENTRY inline std::expected<size_t, error> decode(
   const value_desc& message, std::span<const uint8_t> in, void* object, arena* memory )
 {
-	return decode_root( message, in, object, { memory, nullptr } );
+	return decode_root( message, in, object, memory, nullptr );
 }
 
 MICROPB_ENTRY inline std::expected<size_t, error> decode_copy(
   const value_desc& message, std::span<const uint8_t> in, void* object, arena& memory )
 {
-	return decode_root( message, in, object, { &memory, copy_view } );
+	return decode_root( message, in, object, &memory, copy_view );
 }
 
 #undef MICROPB_ENTRY
