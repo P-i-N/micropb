@@ -581,13 +581,23 @@ bool test_wrong_wire_type()
 {
 	constexpr std::array<uint8_t, 5> fixed{ 0x0d, 1, 2, 3, 4 };
 	constexpr std::array<uint8_t, 5> as_string{ 0x0a, 0x03, 'a', 'b', 'c' };
-	return decodes( fixed, inner{} ) && decodes( as_string, inner{} );
+	constexpr std::array<uint8_t, 2> string_as_varint{ 0x10, 0x01 };
+	constexpr std::array<uint8_t, 2> map_as_varint{ 0x08, 0x01 };
+	view_map map_rx{};
+	uint8_t scratch[16]{};
+	const auto map_res = decode( bytes_of( map_as_varint ), map_rx, scratch );
+	return fails<inner>( bytes_of( fixed ), error::WIRE_TYPE_MISMATCH ) &&
+	       fails<inner>( bytes_of( as_string ), error::WIRE_TYPE_MISMATCH ) &&
+	       fails<inner>( bytes_of( string_as_varint ), error::WIRE_TYPE_MISMATCH ) && !map_res &&
+	       map_res.error() == error::WIRE_TYPE_MISMATCH;
 }
 
 bool test_wrong_wire_type_optional()
 {
 	constexpr std::array<uint8_t, 5> in{ 0x15, 1, 2, 3, 4 };
-	return decodes( in, outer{} );
+	outer message{};
+	const auto result = decode( bytes_of( in ), message );
+	return !result && result.error() == error::WIRE_TYPE_MISMATCH && !message.maybe.has_value();
 }
 
 bool test_narrowing()
@@ -755,7 +765,12 @@ bool test_repeated_wrong_wire_type()
 	constexpr std::array<uint8_t, 5> in{ 0x0d, 1, 2, 3, 4 };
 	ints_only message{};
 	const auto result = decode( bytes_of( in ), message );
-	return result && message.ints.empty();
+
+	uint8_t scratch[32]{};
+	arena_lists span_msg{};
+	const auto span_res = decode( bytes_of( in ), span_msg, scratch );
+	return !result && result.error() == error::WIRE_TYPE_MISMATCH && message.ints.empty() && !span_res &&
+	       span_res.error() == error::WIRE_TYPE_MISMATCH && span_msg.ints.empty();
 }
 
 bool test_repeated_message_no_merge()
@@ -799,7 +814,7 @@ bool test_oneof_wrong_wire_type()
 	constexpr std::array<uint8_t, 7> in{ 0x1a, 0x00, 0x15, 1, 2, 3, 4 };
 	envelope_owned message{};
 	const auto result = decode( bytes_of( in ), message );
-	return result && pb::holds_alternative<ping>( message.payload );
+	return !result && result.error() == error::WIRE_TYPE_MISMATCH && pb::holds_alternative<ping>( message.payload );
 }
 
 /// The reset before `decode` only sets the count of a sequence to 0. The decoder must reset each new element.
@@ -1193,25 +1208,27 @@ bool test_arena_order()
 	       holds_items( b.floats, std::to_array<float>( { 1.0f } ) ) && storage_a.intact() && storage_b.intact();
 }
 
-/// A record with the wrong wire type for a span field is skipped and not counted.
+/// A record with the wrong wire type for a span field fails with `WIRE_TYPE_MISMATCH`; an initial
+/// mismatch allocates no block, and a mid-stream mismatch retains prior items.
 bool test_arena_wrong_wire_type()
 {
 	// ints: 5, field 1 as fixed32, ints: 6
-	constexpr auto in = std::to_array<uint8_t>( { 0x08, 0x05, 0x0d, 0x01, 0x02, 0x03, 0x04, 0x08, 0x06 } );
-	// ints: 5 ints: 6
-	constexpr auto without = std::to_array<uint8_t>( { 0x08, 0x05, 0x08, 0x06 } );
+	constexpr auto mid = std::to_array<uint8_t>( { 0x08, 0x05, 0x0d, 0x01, 0x02, 0x03, 0x04, 0x08, 0x06 } );
+	constexpr auto first = std::to_array<uint8_t>( { 0x0d, 0x01, 0x02, 0x03, 0x04 } );
 
-	guarded storage( 512 );
-	pb::arena memory = storage.memory();
-	arena_lists message{};
-	const auto result = decode( bytes_of( in ), message, memory );
+	guarded mid_storage( 512 );
+	pb::arena mid_memory = mid_storage.memory();
+	arena_lists mid_msg{};
+	const auto mid_res = decode( bytes_of( mid ), mid_msg, mid_memory );
 
-	guarded without_storage( 512 );
-	pb::arena without_memory = without_storage.memory();
-	arena_lists expected{};
-	const auto again = decode( bytes_of( without ), expected, without_memory );
-	return result && again && holds_items( message.ints, std::to_array<int32_t>( { 5, 6 } ) ) &&
-	       memory.used() == without_memory.used() && storage.intact() && without_storage.intact();
+	guarded first_storage( 512 );
+	pb::arena first_memory = first_storage.memory();
+	arena_lists first_msg{};
+	const auto first_res = decode( bytes_of( first ), first_msg, first_memory );
+	return !mid_res && mid_res.error() == error::WIRE_TYPE_MISMATCH &&
+	       holds_items( mid_msg.ints, std::to_array<int32_t>( { 5 } ) ) && !first_res &&
+	       first_res.error() == error::WIRE_TYPE_MISMATCH && first_msg.ints.empty() && first_memory.used() == 0 &&
+	       mid_storage.intact() && first_storage.intact();
 }
 
 /// A value that `decode` makes for a `pb::optional` or a oneof alternative starts from its reset state: a span

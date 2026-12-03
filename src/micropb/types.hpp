@@ -28,6 +28,8 @@ enum class error : uint8_t
 	INVALID_VARINT,
 	/// decode: a key has wire type 3, 4, 6 or 7.
 	INVALID_WIRE_TYPE,
+	/// decode: a known field has a wire type that does not match its declared type.
+	WIRE_TYPE_MISMATCH,
 	/// decode: a key has field number 0 or a field number above 2^29 - 1.
 	INVALID_TAG,
 	/// decode: a field has more elements or bytes than its `pb::repeated`, `pb::bytes`, `pb::string` or `std::array` holds.

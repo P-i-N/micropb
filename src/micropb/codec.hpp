@@ -1701,30 +1701,30 @@ inline void decode_packed_scalars( reader& in, const sequence_desc& sequence, vo
 inline void decode_repeated( decode_context& ctx, field_key key, const sequence_desc& sequence, void* value )
 {
 	reader& in = ctx.in;
+	const value_desc& element = *sequence.element;
+	const wire_type elem_wire = wire_of( element );
+	const bool packed = element.kind == field_kind::SCALAR && key.type == wire_type::LENGTH_DELIMITED;
+	if ( !packed && key.type != elem_wire )
+		return in.fail( error::WIRE_TYPE_MISMATCH );
+
 	if ( sequence.storage == sequence_storage::ACCESSOR && sequence.span->reserve != nullptr &&
 	     !sequence.span->reserve( ctx, key, sequence, value ) )
 		return in.fail( error::ARENA_FULL );
 
-	const value_desc& element = *sequence.element;
-	const wire_type elem_wire = wire_of( element );
-	if ( element.kind == field_kind::SCALAR && key.type == wire_type::LENGTH_DELIMITED )
+	if ( packed )
 	{
 #ifdef MICROPB_FAST
 		decode_packed_scalars( in, sequence, value );
 #else
-		decode_context packed{ reader( in.read_length_delimited() ), ctx.memory, ctx.copy_view };
-		while ( !packed.in.empty() )
-			decode_element( packed, elem_wire, sequence, value );
-		in.absorb( packed.in );
+		decode_context sub{ reader( in.read_length_delimited() ), ctx.memory, ctx.copy_view };
+		while ( !sub.in.empty() )
+			decode_element( sub, elem_wire, sequence, value );
+		in.absorb( sub.in );
 #endif
-	}
-	else if ( key.type == elem_wire )
-	{
-		decode_element( ctx, key.type, sequence, value );
 	}
 	else
 	{
-		in.skip( key.type );
+		decode_element( ctx, key.type, sequence, value );
 	}
 }
 
@@ -1748,14 +1748,14 @@ inline void decode_repeated( decode_context& ctx, field_key key, const sequence_
 
 inline void decode_message( decode_context& ctx, const value_desc& message, void* object );
 
-/// Reads the value of one field that is not repeated into `value`. The function
-/// skips a field with the wrong wire type, as an unknown field. A read that
+/// Reads the value of one field that is not repeated into `value`. Sets
+/// `error::WIRE_TYPE_MISMATCH` when `wire` does not match `type`. A read that
 /// fails does not change a scalar, a string or a bytes field.
 inline void decode_value( decode_context& ctx, wire_type wire, const value_desc& type, void* value )
 {
 	reader& in = ctx.in;
 	if ( wire != wire_of( type ) )
-		return in.skip( wire );
+		return in.fail( error::WIRE_TYPE_MISMATCH );
 
 	if ( type.kind == field_kind::SCALAR )
 	{
@@ -1962,7 +1962,7 @@ inline void decode_message( decode_context& ctx, const value_desc& message, void
 		if ( field.base_op < op_string )
 		{
 			if ( key.type != wire_of_scalar( field.base_op ) )
-				in.skip( key.type );
+				in.fail( error::WIRE_TYPE_MISMATCH );
 			else
 			{
 				const uint64_t bits = read_scalar( in, field.base_op );
@@ -1987,14 +1987,10 @@ inline void decode_message( decode_context& ctx, const value_desc& message, void
 
 		// A different active alternative gives way to a new one in the reset
 		// state, as each member of `msg` has. The same alternative stays, so a
-		// message merges. The codec skips a field with a wrong wire type and
-		// keeps the oneof.
+		// message merges. A wrong wire type fails without changing the oneof.
 		const value_desc& alternative = *type.oneof[field.alternative - 1];
 		if ( key.type != wire_of( alternative ) )
-		{
-			in.skip( key.type );
-			continue;
-		}
+			return in.fail( error::WIRE_TYPE_MISMATCH );
 
 		if ( oneof_index( type, member ) != field.alternative )
 		{
