@@ -1464,8 +1464,6 @@ inline void reset_message( const value_desc& message, void* object )
 	}
 }
 
-inline void decode_message( reader& in, const value_desc& message, void* object, arena* memory );
-
 /// Capacity of the arena block at `data`: a `size_t` just before the first
 /// item. 0 for a span without a block.
 [[nodiscard]] inline size_t block_capacity( const void* data )
