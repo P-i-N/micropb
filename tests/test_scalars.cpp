@@ -174,23 +174,20 @@ bool test_narrow_zigzag()
 	     decoded.e.size() != 3 || decoded.e[0] != -1 || decoded.e[1] != 0 || decoded.e[2] != 32767 )
 		return false;
 
-	// A value that is too wide for the member loses its upper bits, as for `int32` into 16 bits.
+	// A value that does not fit the narrow member fails with `OUT_OF_RANGE`.
 	wide big{};
 	big.b = 100000;
 	std::array<uint8_t, 64> big_bytes{};
 	const auto big_size = pb::encode( big, std::span<uint8_t>( big_bytes ) );
 	if ( !big_size )
 		return false;
-	narrow truncated{};
-	const auto truncated_used = pb::decode( std::span<const uint8_t>( big_bytes.data(), *big_size ), truncated );
-	return truncated_used && truncated.b == static_cast<int16_t>( 100000 );
+	narrow overflow{};
+	const auto overflow_res = pb::decode( std::span<const uint8_t>( big_bytes.data(), *big_size ), overflow );
+	return !overflow_res && overflow_res.error() == pb::error::OUT_OF_RANGE;
 }
 
-/// A `sint64` value that does not fit the member. The two decode rules differ here (see the specification):
-/// a 4-byte member truncates the varint to 32 bits and then decodes ZigZag, as Google does for `sint32`;
-/// a 1-, 2- or 8-byte member decodes 64-bit ZigZag and then truncates.
-/// 2^31 is the ZigZag varint 2^32. 4 bytes: the low 32 bits of 2^32 are 0, and ZigZag(0) is 0.
-/// 2 bytes: ZigZag-decoding 2^32 gives 2^31, whose low 16 bits are 0.
+/// A `sint64` value (2^31, ZigZag varint 2^32) that does not fit a 4-byte or 2-byte member fails
+/// with `OUT_OF_RANGE` and leaves a previously decoded value unchanged.
 struct one_sint64
 {
 	int64_t a;
@@ -226,24 +223,25 @@ namespace {
 
 bool test_out_of_range_sint64()
 {
-	one_sint64 source{};
-	source.a = int64_t{ 2147483648 };
-	std::array<uint8_t, 16> bytes{};
-	const auto size = pb::encode( source, std::span<uint8_t>( bytes ) );
-	if ( !size )
+	const one_sint64 first{ 7 };
+	const one_sint64 second{ int64_t{ 2147483648 } };
+	std::array<uint8_t, 32> bytes{};
+	const auto n1 = pb::encode( first, std::span<uint8_t>( bytes ) );
+	if ( !n1 )
 		return false;
-	const std::span<const uint8_t> input( bytes.data(), *size );
+	const auto n2 = pb::encode( second, std::span<uint8_t>( bytes ).subspan( *n1 ) );
+	if ( !n2 )
+		return false;
+	const std::span<const uint8_t> input( bytes.data(), *n1 + *n2 );
 
 	one_sint32 four{};
-	four.a = 7;
-	const auto four_used = pb::decode( input, four );
-	if ( !four_used || four.a != 0 )
+	const auto four_res = pb::decode( input, four );
+	if ( four_res || four_res.error() != pb::error::OUT_OF_RANGE || four.a != 7 )
 		return false;
 
 	one_zz16 two{};
-	two.a = int16_t{ 7 };
-	const auto two_used = pb::decode( input, two );
-	return two_used && two.a == 0;
+	const auto two_res = pb::decode( input, two );
+	return !two_res && two_res.error() == pb::error::OUT_OF_RANGE && two.a == 7;
 }
 
 } // namespace

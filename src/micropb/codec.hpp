@@ -1332,38 +1332,47 @@ MICROPB_ENTRY inline std::expected<size_t, error> encode(
 
 ////////////////////////////////////////////////////////////////////////////////
 
-/// Stores a scalar from the value that the wire carries. A value that is too
-/// wide for the type loses its upper bits, as in the Google C++ runtime.
-inline void store_scalar( void* value, uint8_t code, uint64_t bits )
+/// Stores a scalar from the value that the wire carries. Returns `false` and
+/// leaves `value` unchanged when a varint or ZigZag value does not fit the
+/// target integer or enum type.
+[[nodiscard]] inline bool store_scalar( void* value, uint8_t code, uint64_t bits )
 {
-	if ( is_scalar_zigzag( code ) )
-	{
-		if ( ( code & scalar_size_mask ) == 2 )
-			bits = static_cast<uint32_t>( zigzag_decode( static_cast<uint32_t>( bits ) ) );
-		else
-			bits = static_cast<uint64_t>( zigzag_decode( bits ) );
-	}
 	if ( code == scalar_bool )
-		bits = bits != 0;
+	{
+		const uint8_t flag = bits != 0;
+		std::memcpy( value, &flag, sizeof flag );
+		return true;
+	}
+	if ( is_scalar_zigzag( code ) )
+		bits = static_cast<uint64_t>( zigzag_decode( bits ) );
 
+	const bool sign = ( code & scalar_signed ) != 0 || code == scalar_enum;
 	switch ( code & scalar_size_mask )
 	{
 		case 0: {
 			const auto narrow = static_cast<uint8_t>( bits );
+			if ( ( sign ? static_cast<uint64_t>( static_cast<int8_t>( narrow ) ) : narrow ) != bits )
+				return false;
 			std::memcpy( value, &narrow, sizeof narrow );
-			break;
+			return true;
 		}
 		case 1: {
 			const auto narrow = static_cast<uint16_t>( bits );
+			if ( ( sign ? static_cast<uint64_t>( static_cast<int16_t>( narrow ) ) : narrow ) != bits )
+				return false;
 			std::memcpy( value, &narrow, sizeof narrow );
-			break;
+			return true;
 		}
 		case 2: {
 			const auto narrow = static_cast<uint32_t>( bits );
+			if ( ( sign ? static_cast<uint64_t>( static_cast<int32_t>( narrow ) ) : narrow ) != bits )
+				return false;
 			std::memcpy( value, &narrow, sizeof narrow );
-			break;
+			return true;
 		}
-		default: std::memcpy( value, &bits, sizeof bits );
+		default:
+			std::memcpy( value, &bits, sizeof bits );
+			return true;
 	}
 }
 
@@ -1387,7 +1396,7 @@ inline void reset_value( const value_desc& type, void* value )
 {
 	switch ( type.kind )
 	{
-		case field_kind::SCALAR: store_scalar( value, type.scalar & scalar_size_mask, 0 ); break;
+		case field_kind::SCALAR: std::memset( value, 0, size_t{ 1 } << ( type.scalar & scalar_size_mask ) ); break;
 		case field_kind::FIXED_BYTES: std::memset( value, 0, type.size ); break;
 		case field_kind::STRING:
 			if ( type.sequence == nullptr )
@@ -1442,7 +1451,7 @@ inline void reset_message( const value_desc& message, void* object )
 			if ( op < op_string )
 			{
 				++pos;
-				store_scalar( member_at( object, ( w0 >> 5 ) & 0x7Fu ), op & scalar_size_mask, 0 );
+				std::memset( member_at( object, ( w0 >> 5 ) & 0x7Fu ), 0, size_t{ 1 } << ( op & scalar_size_mask ) );
 				continue;
 			}
 		}
@@ -1659,7 +1668,7 @@ inline void decode_packed_scalars( reader& in, const sequence_desc& sequence, vo
 			{
 				reader packed( bytes.first( copy_count << shift ) );
 				for ( size_t i = 0; i < copy_count; ++i, dst += elem_size )
-					store_scalar( dst, code, read_scalar( packed, code ) );
+					static_cast<void>( store_scalar( dst, code, read_scalar( packed, code ) ) );
 			}
 			count += copy_count;
 		}
@@ -1685,7 +1694,11 @@ inline void decode_packed_scalars( reader& in, const sequence_desc& sequence, vo
 				in.absorb( packed );
 				break;
 			}
-			store_scalar( dst, code, bits );
+			if ( !store_scalar( dst, code, bits ) )
+			{
+				in.fail( error::OUT_OF_RANGE );
+				break;
+			}
 			dst += elem_size;
 			++count;
 		}
@@ -1760,8 +1773,8 @@ inline void decode_value( decode_context& ctx, wire_type wire, const value_desc&
 	if ( type.kind == field_kind::SCALAR )
 	{
 		const uint64_t bits = read_scalar( in, type.scalar );
-		if ( !in.failed() )
-			store_scalar( value, type.scalar, bits );
+		if ( !in.failed() && !store_scalar( value, type.scalar, bits ) )
+			in.fail( error::OUT_OF_RANGE );
 		return;
 	}
 	if ( type.kind == field_kind::OPTIONAL || type.kind == field_kind::POINTER )
@@ -1966,8 +1979,8 @@ inline void decode_message( decode_context& ctx, const value_desc& message, void
 			else
 			{
 				const uint64_t bits = read_scalar( in, field.base_op );
-				if ( !in.failed() )
-					store_scalar( member, field.base_op, bits );
+				if ( !in.failed() && !store_scalar( member, field.base_op, bits ) )
+					in.fail( error::OUT_OF_RANGE );
 			}
 			continue;
 		}

@@ -36,7 +36,7 @@ enum class error : uint8_t
 	CAPACITY_EXCEEDED,
 	/// decode: the arena has no space for a repeated span or message pointer.
 	ARENA_FULL,
-	/// reader: a varint or zigzag value is outside the range of the target type.
+	/// decode/reader: a varint or zigzag value is outside the range of the target type.
 	OUT_OF_RANGE,
 	/// encode/decode: nested submessage depth exceeds `MICROPB_MAX_DEPTH`.
 	MAX_DEPTH_EXCEEDED,

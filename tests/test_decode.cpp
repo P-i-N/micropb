@@ -600,29 +600,56 @@ bool test_wrong_wire_type_optional()
 	return !result && result.error() == error::WIRE_TYPE_MISMATCH && !message.maybe.has_value();
 }
 
+/// Integer fields reject out-of-range varints and ZigZag values with `OUT_OF_RANGE` while preserving
+/// prior decoded values; `bool` accepts any non-zero varint as `true`.
 bool test_narrowing()
 {
 	constexpr uint64_t wide = ( uint64_t{ 1 } << 40 ) + 7;
-	narrow a{};
-	narrow b{};
-	narrow c{};
 	narrow d{};
-	narrow e{};
-	const bool ok_a = decode( varint_field( 0x08, wide ).span(), a ).has_value();
-	const bool ok_b = decode( varint_field( 0x10, 300 ).span(), b ).has_value();
-	const bool ok_c = decode( varint_field( 0x18, 70000 ).span(), c ).has_value();
-	const bool ok_d = decode( varint_field( 0x20, 2 ).span(), d ).has_value();
-	const bool ok_e = decode( varint_field( 0x28, ( uint64_t{ 3 } << 32 ) + 3 ).span(), e ).has_value();
-	return ok_a && a.i32 == 7 && ok_b && b.i8 == 44 && ok_c && c.u16 == 4464 && ok_d && d.flag && ok_e && e.s32 == -2;
+	const bool ok_bool = decode( varint_field( 0x20, 2 ).span(), d ).has_value() && d.flag;
+
+	// Boundary values succeed.
+	narrow min_ok{};
+	narrow max_ok{};
+	const bool ok_bounds =
+	  decode( varint_field( 0x10, static_cast<uint64_t>( int64_t{ -128 } ) ).span(), min_ok ) && min_ok.i8 == -128 &&
+	  decode( varint_field( 0x10, 127 ).span(), max_ok ) && max_ok.i8 == 127 &&
+	  decode( varint_field( 0x18, 65535 ).span(), max_ok ) && max_ok.u16 == 65535;
+
+	// Out-of-range values fail with `OUT_OF_RANGE` and leave previously decoded fields intact.
+	constexpr std::array<uint8_t, 5> prior_then_overflow{ 0x10, 0x05, 0x10, 0x80, 0x01 }; // i8 = 5, then i8 = 128
+	narrow partial{};
+	const auto partial_res = decode( bytes_of( prior_then_overflow ), partial );
+
+	// Packed repeated `int8_t` overflow fails with `OUT_OF_RANGE` and keeps earlier elements.
+	constexpr std::array<uint8_t, 6> packed_overflow{ 0x0a, 0x04, 0x01, 0x7f, 0x80, 0x01 }; // [1, 127, 128]
+	uint8_t scratch[64]{};
+	arena_aligned packed_rx{};
+	const auto packed_res = decode( bytes_of( packed_overflow ), packed_rx, scratch );
+
+	return ok_bool && ok_bounds && !partial_res && partial_res.error() == error::OUT_OF_RANGE && partial.i8 == 5 &&
+	       !packed_res && packed_res.error() == error::OUT_OF_RANGE &&
+	       holds_items( packed_rx.small, std::to_array<int8_t>( { 1, 127 } ) ) &&
+	       fails<narrow>( varint_field( 0x08, wide ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x08, 0xFFFF'FFFFu ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x10, 128 ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x10, static_cast<uint64_t>( int64_t{ -129 } ) ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x18, 70000 ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x18, static_cast<uint64_t>( int64_t{ -1 } ) ).span(), error::OUT_OF_RANGE ) &&
+	       fails<narrow>( varint_field( 0x28, ( uint64_t{ 3 } << 32 ) + 3 ).span(), error::OUT_OF_RANGE ) &&
+	       fails<scalars>( varint_field( 0x18, ( uint64_t{ 1 } << 32 ) + 5 ).span(), error::OUT_OF_RANGE );
 }
 
-/// An enum is `int32` on the wire. The decoder truncates the varint to `int32_t`, then converts it to the
-/// enum. 300 becomes 44 in an enum with `uint8_t` as its underlying type.
+/// An enum rejects wire values outside its underlying integer type with `OUT_OF_RANGE`.
 bool test_narrow_enum()
 {
 	small_enum message{};
-	const bool ok = decode( varint_field( 0x08, 300 ).span(), message ).has_value();
-	return ok && static_cast<uint8_t>( message.e ) == 44;
+	const bool ok_max = decode( varint_field( 0x08, 255 ).span(), message ).has_value() &&
+	                    static_cast<uint8_t>( message.e ) == 255;
+	return ok_max && fails<small_enum>( varint_field( 0x08, 256 ).span(), error::OUT_OF_RANGE ) &&
+	       fails<small_enum>( varint_field( 0x08, 300 ).span(), error::OUT_OF_RANGE ) &&
+	       fails<small_enum>( varint_field( 0x08, static_cast<uint64_t>( int64_t{ -1 } ) ).span(), error::OUT_OF_RANGE ) &&
+	       fails<scalars>( varint_field( 0x70, ( uint64_t{ 1 } << 32 ) + 1 ).span(), error::OUT_OF_RANGE );
 }
 
 bool test_fixed_bytes()
