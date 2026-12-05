@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string_view>
 #include <type_traits>
+#include <variant>
 
 #include <micropb/types.hpp>
 
@@ -18,18 +19,12 @@ namespace pb {
 ////////////////////////////////////////////////////////////////////////////////
 
 namespace detail {
-#ifndef MICROPB_MAX_DEPTH
-#define MICROPB_MAX_DEPTH 32
-#endif
-
-/// Maximum nested submessage depth for encode and decode.
-inline constexpr uint16_t max_depth = MICROPB_MAX_DEPTH;
-static_assert( max_depth <= 65534 );
 
 /// Compact depth counter type: 1 byte for depths under 255, else 2 bytes.
-using depth_t = std::conditional_t<( max_depth < 255 ), uint8_t, uint16_t>;
+template <uint16_t MaxDepth>
+using depth_t_for = std::conditional_t<( MaxDepth < 255 ), uint8_t, uint16_t>;
 
-/// Gives the codec access to the submessage nesting depth of `writer` and `reader`.
+/// Gives the codec access to the submessage nesting depth of `basic_writer` and `basic_reader`.
 struct depth_access;
 
 } // namespace detail
@@ -49,12 +44,20 @@ struct field_key
 /// that does not fit, but it counts the byte: `size()` is the size that the
 /// output needs, and `fits()` tells if the span holds all of it. A writer
 /// without a span only counts. The writer never writes past the span.
-struct writer
+template <uint64_t Key = detail::default_writer_key>
+struct basic_writer
 {
-	constexpr writer() = default;
-	constexpr explicit writer( std::span<uint8_t> out ) : _out( out ) {}
+	static constexpr feature_set features = detail::unpack_features( Key );
+	static_assert( features.max_depth <= detail::max_allowed_depth );
 
-	constexpr void write_varint( uint64_t value )
+	/// 32-bit varint accumulator when only unsigned/ZigZag 32-bit varints are encoded;
+	/// 64-bit otherwise (needed for 64-bit fields and 10-byte negative `int32` varints).
+	using varint_t = std::conditional_t<features.int64 || features.signed_varint, uint64_t, uint32_t>;
+
+	constexpr basic_writer() = default;
+	constexpr explicit basic_writer( std::span<uint8_t> out ) : _out( out ) {}
+
+	constexpr void write_varint( varint_t value )
 	{
 		while ( value >= 0x80 )
 		{
@@ -64,15 +67,42 @@ struct writer
 		put( static_cast<uint8_t>( value ) );
 	}
 
-	constexpr void write_fixed32( uint32_t value ) { write_le( value, 4 ); }
+	constexpr void write_fixed32( uint32_t value )
+	{
+		if ( !std::is_constant_evaluated() )
+		{
+			if constexpr ( std::endian::native == std::endian::little )
+			{
+				write_raw( &value, 4 );
+				return;
+			}
+		}
+		write_le( value, 4 );
+	}
 
-	constexpr void write_fixed64( uint64_t value ) { write_le( value, 8 ); }
+	constexpr void write_fixed64( uint64_t value )
+	{
+		if ( !std::is_constant_evaluated() )
+		{
+			if constexpr ( std::endian::native == std::endian::little )
+			{
+				write_raw( &value, 8 );
+				return;
+			}
+		}
+		write_le( value, 8 );
+	}
 
 	/// Writes all items of `bytes`, or none of them when they do not all fit.
 	/// `bytes` is a contiguous range of `uint8_t` or `char`.
 	template <typename B>
 	constexpr void write_bytes( const B& bytes )
 	{
+		if ( !std::is_constant_evaluated() )
+		{
+			write_raw( bytes.data(), bytes.size() );
+			return;
+		}
 		if ( _pos <= _out.size() && bytes.size() <= _out.size() - _pos )
 			std::copy( bytes.begin(), bytes.end(), _out.data() + _pos );
 		advance( bytes.size() );
@@ -80,7 +110,11 @@ struct writer
 
 	constexpr void write_key( uint32_t number, wire_type type )
 	{
-		write_varint( ( number << 3 ) | static_cast<uint32_t>( type ) );
+		const uint32_t key = ( number << 3 ) | static_cast<uint32_t>( type );
+		if constexpr ( !features.multi_byte_tags )
+			put( static_cast<uint8_t>( key ) );
+		else
+			write_varint( key );
 	}
 
 	/// Counts `count` bytes and writes nothing. The count stops at the largest
@@ -119,36 +153,43 @@ private:
 	{
 		if ( _pos < _out.size() )
 		{
-#ifdef MICROPB_FAST
-			_out[_pos++] = byte;
-			return;
-#else
-			_out[_pos] = byte;
-#endif
+			if constexpr ( features.fast )
+			{
+				_out[_pos++] = byte;
+				return;
+			}
+			else
+			{
+				_out[_pos] = byte;
+			}
 		}
 		advance( 1 );
 	}
 
+	void write_raw( const void* src, size_t count )
+	{
+		if ( count == 0 )
+			return;
+		if ( _pos <= _out.size() && count <= _out.size() - _pos )
+			std::memcpy( _out.data() + _pos, src, count );
+		advance( count );
+	}
+
 	constexpr void write_le( uint64_t value, size_t count )
 	{
-		if ( !std::is_constant_evaluated() )
-		{
-			if constexpr ( std::endian::native == std::endian::little )
-			{
-				if ( _pos <= _out.size() && count <= _out.size() - _pos )
-					std::memcpy( _out.data() + _pos, &value, count );
-				advance( count );
-				return;
-			}
-		}
 		for ( size_t i = 0; i < count; ++i )
 			put( static_cast<uint8_t>( value >> ( 8 * i ) ) );
 	}
 
 	std::span<uint8_t> _out;
 	size_t _pos = 0;
-	detail::depth_t _depth = 0;
+	[[no_unique_address]] std::conditional_t<features.max_depth != 0,
+	                                         detail::depth_t_for<features.max_depth>,
+	                                         std::monostate>
+	  _depth{};
 };
+
+using writer = basic_writer<>;
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -158,34 +199,38 @@ private:
 /// the input. Each read after that returns 0 or an empty span, and the error
 /// stays. The caller can read many values without a check, and examine
 /// `failed()` or `status()` after them.
-struct reader
+template <uint64_t Key = detail::default_reader_key>
+struct basic_reader
 {
+	static constexpr feature_set features = detail::unpack_features( Key );
+	static_assert( features.max_depth <= detail::max_allowed_depth );
+
 	/// Largest field number of proto3.
 	static constexpr uint32_t max_field_number = detail::max_field_number;
 
-	constexpr explicit reader( std::span<const uint8_t> in ) : _in( in ) {}
+	constexpr explicit basic_reader( std::span<const uint8_t> in ) : _in( in ) {}
 
 	[[nodiscard]] constexpr uint64_t read_varint()
 	{
-#ifdef MICROPB_FAST
-		if ( _pos >= _in.size() )
-		{
-			fail( error::TRUNCATED );
-			return 0;
-		}
-		const uint8_t first = _in[_pos];
-		if ( first < 0x80 )
-		{
-			++_pos;
-			return first;
-		}
-
-		uint64_t value = first & 0x7Fu;
-		for ( size_t i = 1; i < 10; ++i )
-#else
 		uint64_t value = 0;
-		for ( size_t i = 0; i < 10; ++i )
-#endif
+		size_t i = 0;
+		if constexpr ( features.fast )
+		{
+			if ( _pos >= _in.size() )
+			{
+				fail( error::TRUNCATED );
+				return 0;
+			}
+			const uint8_t first = _in[_pos];
+			if ( first < 0x80 )
+			{
+				++_pos;
+				return first;
+			}
+			value = first & 0x7Fu;
+			i = 1;
+		}
+		for ( ; i < 10; ++i )
 		{
 			if ( _pos + i >= _in.size() )
 			{
@@ -208,9 +253,39 @@ struct reader
 		return 0;
 	}
 
-	[[nodiscard]] constexpr uint32_t read_fixed32() { return static_cast<uint32_t>( read_le( 4 ) ); }
+	[[nodiscard]] constexpr uint32_t read_fixed32()
+	{
+		const uint8_t* ptr = take( 4 );
+		if ( ptr == nullptr )
+			return 0;
+		if ( !std::is_constant_evaluated() )
+		{
+			if constexpr ( std::endian::native == std::endian::little )
+			{
+				uint32_t value;
+				std::memcpy( &value, ptr, 4 );
+				return value;
+			}
+		}
+		return static_cast<uint32_t>( read_le_bytes( ptr, 4 ) );
+	}
 
-	[[nodiscard]] constexpr uint64_t read_fixed64() { return read_le( 8 ); }
+	[[nodiscard]] constexpr uint64_t read_fixed64()
+	{
+		const uint8_t* ptr = take( 8 );
+		if ( ptr == nullptr )
+			return 0;
+		if ( !std::is_constant_evaluated() )
+		{
+			if constexpr ( std::endian::native == std::endian::little )
+			{
+				uint64_t value;
+				std::memcpy( &value, ptr, 8 );
+				return value;
+			}
+		}
+		return read_le_bytes( ptr, 8 );
+	}
 
 	/// Returns a view into the input. Does not copy.
 	[[nodiscard]] constexpr std::span<const uint8_t> read_length_delimited()
@@ -385,8 +460,8 @@ struct reader
 		switch ( type )
 		{
 			case wire_type::VARINT: static_cast<void>( read_varint() ); break;
-			case wire_type::FIXED32: static_cast<void>( read_le( 4 ) ); break;
-			case wire_type::FIXED64: static_cast<void>( read_le( 8 ) ); break;
+			case wire_type::FIXED32: static_cast<void>( take( 4 ) ); break;
+			case wire_type::FIXED64: static_cast<void>( take( 8 ) ); break;
 			case wire_type::LENGTH_DELIMITED: static_cast<void>( read_length_delimited() ); break;
 		}
 	}
@@ -401,7 +476,7 @@ struct reader
 	}
 
 	/// Takes the error of `part`, a reader of a section of this input.
-	constexpr void absorb( const reader& part )
+	constexpr void absorb( const basic_reader& part )
 	{
 		if ( part._failed )
 			fail( part._error );
@@ -430,27 +505,23 @@ private:
 
 	[[nodiscard]] constexpr size_t remaining() const { return _in.size() - _pos; }
 
-	[[nodiscard]] constexpr uint64_t read_le( size_t count )
+	[[nodiscard]] constexpr const uint8_t* take( size_t count )
 	{
 		if ( remaining() < count )
 		{
 			fail( error::TRUNCATED );
-			return 0;
+			return nullptr;
 		}
-
-		uint64_t value = 0;
-		if ( !std::is_constant_evaluated() )
-		{
-			if constexpr ( std::endian::native == std::endian::little )
-			{
-				std::memcpy( &value, _in.data() + _pos, count );
-				_pos += count;
-				return value;
-			}
-		}
-		for ( size_t i = 0; i < count; ++i )
-			value |= static_cast<uint64_t>( _in[_pos + i] ) << ( 8 * i );
+		const uint8_t* ptr = _in.data() + _pos;
 		_pos += count;
+		return ptr;
+	}
+
+	[[nodiscard]] static constexpr uint64_t read_le_bytes( const uint8_t* ptr, size_t count )
+	{
+		uint64_t value = 0;
+		for ( size_t i = 0; i < count; ++i )
+			value |= static_cast<uint64_t>( ptr[i] ) << ( 8 * i );
 		return value;
 	}
 
@@ -458,33 +529,90 @@ private:
 	size_t _pos = 0;
 	error _error{};
 	bool _failed = false;
-	detail::depth_t _depth = 0;
+	[[no_unique_address]] std::conditional_t<features.max_depth != 0,
+	                                         detail::depth_t_for<features.max_depth>,
+	                                         std::monostate>
+	  _depth{};
 };
+
+using reader = basic_reader<>;
 
 namespace detail {
 
 struct depth_access
 {
-	static constexpr depth_t failed_depth = static_cast<depth_t>( max_depth + 1 );
-
-	[[nodiscard]] static constexpr depth_t depth( const writer& w ) noexcept { return w._depth; }
-	[[nodiscard]] static constexpr bool depth_exceeded( const writer& w ) noexcept { return w._depth > max_depth; }
-	static constexpr void reset( writer& w ) noexcept { w._depth = 0; }
-	static constexpr void enter( writer& w ) noexcept { ++w._depth; }
-	static constexpr void leave( writer& w ) noexcept { --w._depth; }
-	static constexpr void fail( writer& w ) noexcept { w._depth = failed_depth; }
-	[[nodiscard]] static constexpr writer counter( const writer& w ) noexcept
+	template <uint64_t Key>
+	[[nodiscard]] static constexpr uint16_t depth( const basic_writer<Key>& w ) noexcept
 	{
-		writer out;
-		out._depth = w._depth;
+		if constexpr ( basic_writer<Key>::features.max_depth == 0 )
+			return 0;
+		else
+			return w._depth;
+	}
+
+	template <uint64_t Key>
+	[[nodiscard]] static constexpr bool depth_exceeded( const basic_writer<Key>& w ) noexcept
+	{
+		if constexpr ( basic_writer<Key>::features.max_depth == 0 )
+			return false;
+		else
+			return w._depth > basic_writer<Key>::features.max_depth;
+	}
+
+	template <uint64_t Key>
+	static constexpr void reset( basic_writer<Key>& w ) noexcept
+	{
+		if constexpr ( basic_writer<Key>::features.max_depth != 0 )
+			w._depth = 0;
+	}
+
+	template <uint64_t Key>
+	static constexpr void enter( basic_writer<Key>& w ) noexcept
+	{
+		if constexpr ( basic_writer<Key>::features.max_depth != 0 )
+			++w._depth;
+	}
+
+	template <uint64_t Key>
+	static constexpr void leave( basic_writer<Key>& w ) noexcept
+	{
+		if constexpr ( basic_writer<Key>::features.max_depth != 0 )
+			--w._depth;
+	}
+
+	template <uint64_t Key>
+	static constexpr void fail( basic_writer<Key>& w ) noexcept
+	{
+		if constexpr ( basic_writer<Key>::features.max_depth != 0 )
+			w._depth = static_cast<depth_t_for<basic_writer<Key>::features.max_depth>>(
+			  basic_writer<Key>::features.max_depth + 1 );
+	}
+
+	template <uint64_t Key>
+	[[nodiscard]] static constexpr basic_writer<Key> counter( const basic_writer<Key>& w ) noexcept
+	{
+		basic_writer<Key> out;
+		if constexpr ( basic_writer<Key>::features.max_depth != 0 )
+			out._depth = w._depth;
 		return out;
 	}
 
-	[[nodiscard]] static constexpr depth_t depth( const reader& r ) noexcept { return r._depth; }
-	[[nodiscard]] static constexpr reader nested( const reader& r, std::span<const uint8_t> bytes ) noexcept
+	template <uint64_t Key>
+	[[nodiscard]] static constexpr uint16_t depth( const basic_reader<Key>& r ) noexcept
 	{
-		reader part( bytes );
-		part._depth = static_cast<depth_t>( r._depth + 1 );
+		if constexpr ( basic_reader<Key>::features.max_depth == 0 )
+			return 0;
+		else
+			return r._depth;
+	}
+
+	template <uint64_t Key>
+	[[nodiscard]] static constexpr basic_reader<Key> nested( const basic_reader<Key>& r,
+	                                                         std::span<const uint8_t> bytes ) noexcept
+	{
+		basic_reader<Key> part( bytes );
+		if constexpr ( basic_reader<Key>::features.max_depth != 0 )
+			part._depth = static_cast<depth_t_for<basic_reader<Key>::features.max_depth>>( r._depth + 1 );
 		return part;
 	}
 };

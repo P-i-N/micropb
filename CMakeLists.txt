@@ -59,6 +59,7 @@ if(MICROPB_TESTS)
     micropb_add_test(test_generated)
     micropb_add_test(test_field_list)
     micropb_add_test(test_scalars)
+    micropb_add_test(test_features)
 
     # The tables must be constants in ROM: the program must have no code that makes them before main().
     if(NOT MICROPB_SANITIZE)
@@ -143,6 +144,7 @@ if(MICROPB_TESTS)
     micropb_add_arm_test(test_field_list)
     micropb_add_arm_test(test_generated)
     micropb_add_arm_test(test_scalars)
+    micropb_add_arm_test(test_features)
 
     foreach(prefix ${micropb_arm_prefixes})
         # The tables must be ROM constants on Arm too.
@@ -189,7 +191,7 @@ if(MICROPB_TESTS)
 
     foreach(rule
             decode_encode_only member_offset_too_large
-            decode_needs_arena no_field_list wide_table_required
+            decode_needs_arena no_field_list wide_table_required unsupported_feature
             match_ambiguous match_unused match_unhandled match_return_type)
         micropb_add_compile_fail_test(${rule} ${rule})
     endforeach()

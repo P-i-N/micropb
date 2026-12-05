@@ -2,9 +2,6 @@
 #include "vectors/messages.hpp"
 #include "vectors/vectors.hpp"
 
-#ifndef MICROPB_WIDE_TABLES
-#define MICROPB_WIDE_TABLES
-#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -1349,11 +1346,7 @@ template <typename M = arena_lists>
 constexpr bool can_decode_rvalue_scratch = requires( std::span<const uint8_t> in, M& m ) {
 	decode( in, m, std::array<uint8_t, 64>{} );
 };
-template <typename M = text>
-constexpr bool can_decode_rvalue_scratch_copy = requires( std::span<const uint8_t> in, M& m ) {
-	decode( in, m, std::array<uint8_t, 64>{}, false );
-};
-static_assert( !can_decode_rvalue_scratch<> && !can_decode_rvalue_scratch_copy<> );
+static_assert( !can_decode_rvalue_scratch<> );
 
 /// `decode` accepts a `std::span`, a C array, or a `std::array` directly in place of `pb::arena`.
 bool test_scratch_overloads()
@@ -1383,15 +1376,17 @@ bool test_scratch_overloads()
 	return !full && full.error() == error::ARENA_FULL;
 }
 
-/// With `zero_copy = false`, `std::string_view` and `std::span<const uint8_t>` copy into `memory` instead of `in`.
+/// With `feature_set::copy_view = true`, `std::string_view` and `std::span<const uint8_t>` copy into `memory` instead of `in`.
 bool test_copy_views_to_arena()
 {
+	using copy_codec = pb::codec<pb::default_features | pb::feature_set{ .copy_view = true }>;
+
 	// Singular string_view ("hi") and span<const uint8_t> ({1, 2, 3}), surviving overwrite of `in`.
 	auto wire_text = vectors::text_short;
 	guarded storage( 128 );
 	pb::arena memory = storage.memory();
 	text copied{};
-	if ( !decode( bytes_of( wire_text ), copied, memory, false ) )
+	if ( !copy_codec::decode( bytes_of( wire_text ), copied, memory ) )
 		return false;
 	wire_text.fill( 0xFF );
 	if ( copied.name != "hi" || !holds_items( copied.data, std::to_array<uint8_t>( { 1, 2, 3 } ) ) ||
@@ -1399,7 +1394,7 @@ bool test_copy_views_to_arena()
 	     !storage.intact() )
 		return false;
 
-	// Reusing the same `pb::arena` with default `zero_copy = true` points back into `in` and allocates 0 bytes.
+	// Default `pb::decode` with the same `pb::arena` stays zero-copy into `in` and allocates 0 bytes.
 	const auto wire_again = vectors::text_short;
 	text viewed{};
 	if ( !decode( bytes_of( wire_again ), viewed, memory ) )
@@ -1408,7 +1403,7 @@ bool test_copy_views_to_arena()
 	if ( viewed.name.data() != again_chars + 2 || viewed.data.data() != wire_again.data() + 6 || memory.used() != 5 )
 		return false;
 
-	// Scratch span overload with `zero_copy = false` across nested submessage and `optional` submessage.
+	// Scratch span overload with `copy_view` across nested submessage and `optional` submessage.
 	std::array<uint8_t, 64> wire_outer{};
 	const outer tx_outer{ { 1, "first" }, 2, inner{ 3, "second" }, 4 };
 	const auto n_outer = encode( tx_outer, wire_outer );
@@ -1416,7 +1411,7 @@ bool test_copy_views_to_arena()
 		return false;
 	uint8_t scratch_outer[64]{};
 	outer rx_outer{};
-	if ( !decode( std::span<const uint8_t>( wire_outer ).first( *n_outer ), rx_outer, scratch_outer, false ) )
+	if ( !copy_codec::decode( std::span<const uint8_t>( wire_outer ).first( *n_outer ), rx_outer, scratch_outer ) )
 		return false;
 	wire_outer.fill( 0xAA );
 	const auto* s_begin = reinterpret_cast<const char*>( scratch_outer );
@@ -1431,7 +1426,7 @@ bool test_copy_views_to_arena()
 	guarded names_storage( 128 );
 	pb::arena names_mem = names_storage.memory();
 	arena_lists rx_names{};
-	if ( !decode( bytes_of( wire_names ), rx_names, names_mem, false ) )
+	if ( !copy_codec::decode( bytes_of( wire_names ), rx_names, names_mem ) )
 		return false;
 	wire_names.fill( 0x00 );
 	if ( !holds_items( rx_names.names, std::to_array<std::string_view>( { "ab", "cd" } ) ) ||
@@ -1443,11 +1438,11 @@ bool test_copy_views_to_arena()
 	std::array<uint8_t, 4> wire_empty_opt{ 0x1a, 0x02, 0x12, 0x00 };
 	pb::arena zero_arena( std::span<uint8_t>{} );
 	outer rx_empty_opt{};
-	if ( !decode( bytes_of( wire_empty_opt ), rx_empty_opt, zero_arena, false ) || !rx_empty_opt.maybe_child ||
+	if ( !copy_codec::decode( bytes_of( wire_empty_opt ), rx_empty_opt, zero_arena ) || !rx_empty_opt.maybe_child ||
 	     rx_empty_opt.maybe_child->label.data() != nullptr || !rx_empty_opt.maybe_child->label.empty() )
 		return false;
 
-	// `pb::map` view keys and values copy into `memory` when `zero_copy` is `false` (including runtime `bool`).
+	// `pb::map` view keys and values copy into `memory` under `copy_view`.
 	view_map tx_map{};
 	if ( !tx_map.tags.insert_or_assign( "k1", "val1" ) )
 		return false;
@@ -1458,8 +1453,7 @@ bool test_copy_views_to_arena()
 	guarded map_storage( 32 );
 	pb::arena map_mem = map_storage.memory();
 	view_map rx_map{};
-	volatile bool runtime_zero_copy = false;
-	if ( !decode( std::span<const uint8_t>( wire_map ).first( *n_map ), rx_map, map_mem, runtime_zero_copy ) )
+	if ( !copy_codec::decode( std::span<const uint8_t>( wire_map ).first( *n_map ), rx_map, map_mem ) )
 		return false;
 	wire_map.fill( 0xFF );
 	const auto* val = rx_map.tags.find( "k1" );
@@ -1470,11 +1464,11 @@ bool test_copy_views_to_arena()
 	// Exact capacity fit (5 bytes) succeeds; 1 byte less (4 bytes) fails with `ARENA_FULL`.
 	uint8_t exact[5]{};
 	text rx_exact{};
-	if ( !decode( bytes_of( vectors::text_short ), rx_exact, exact, false ) || rx_exact.name != "hi" )
+	if ( !copy_codec::decode( bytes_of( vectors::text_short ), rx_exact, exact ) || rx_exact.name != "hi" )
 		return false;
 	uint8_t short_buf[4]{};
 	text rx_fail{};
-	const auto full = decode( bytes_of( vectors::text_short ), rx_fail, short_buf, false );
+	const auto full = copy_codec::decode( bytes_of( vectors::text_short ), rx_fail, short_buf );
 	return !full && full.error() == error::ARENA_FULL;
 }
 
@@ -1519,25 +1513,26 @@ bool test_no_arena_needed()
 /// Alternatives of the same C++ type in one `pb::oneof` select by 1-based index; same tag merges, other tag resets.
 bool test_same_type_oneof()
 {
+	using wide = pb::codec<pb::all_features>;
 	same_type_oneof rx{};
 	constexpr auto info_wire = std::to_array<uint8_t>( { 0x08, 0x07, 0x1a, 0x02, 'o', 'k' } );
 	constexpr auto err_then_html =
 	  std::to_array<uint8_t>( { 0x12, 0x03, 'b', 'a', 'd', 0x22, 0x03, '<', 'b', '>' } );
-	if ( !decode( bytes_of( info_wire ), rx ) || rx.id != 7 || rx.msg.index() != 2 ||
+	if ( !wide::decode( bytes_of( info_wire ), rx ) || rx.id != 7 || rx.msg.index() != 2 ||
 	     *pb::get_if<2>( &rx.msg ) != "ok" )
 		return false;
-	if ( !decode( bytes_of( err_then_html ), rx ) || rx.msg.index() != 3 || *pb::get_if<3>( &rx.msg ) != "<b>" )
+	if ( !wide::decode( bytes_of( err_then_html ), rx ) || rx.msg.index() != 3 || *pb::get_if<3>( &rx.msg ) != "<b>" )
 		return false;
 
 	constexpr auto raw_wire =
 	  std::to_array<uint8_t>( { 0x28, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 } );
 	constexpr auto zz_wire = std::to_array<uint8_t>( { 0x30, 0x03 } );
 	constexpr auto fx_wire = std::to_array<uint8_t>( { 0x3d, 0xfe, 0xff, 0xff, 0xff } );
-	if ( !decode( bytes_of( raw_wire ), rx ) || rx.delta.index() != 1 || *pb::get_if<1>( &rx.delta ) != -2 )
+	if ( !wide::decode( bytes_of( raw_wire ), rx ) || rx.delta.index() != 1 || *pb::get_if<1>( &rx.delta ) != -2 )
 		return false;
-	if ( !decode( bytes_of( zz_wire ), rx ) || rx.delta.index() != 2 || *pb::get_if<2>( &rx.delta ) != -2 )
+	if ( !wide::decode( bytes_of( zz_wire ), rx ) || rx.delta.index() != 2 || *pb::get_if<2>( &rx.delta ) != -2 )
 		return false;
-	if ( !decode( bytes_of( fx_wire ), rx ) || rx.delta.index() != 3 || *pb::get_if<3>( &rx.delta ) != -2 )
+	if ( !wide::decode( bytes_of( fx_wire ), rx ) || rx.delta.index() != 3 || *pb::get_if<3>( &rx.delta ) != -2 )
 		return false;
 
 	// Two records of tag 8 merge into alternative 1; tag 8 followed by tag 9 switches to alternative 2 and resets x.
@@ -1545,10 +1540,10 @@ bool test_same_type_oneof()
 	  std::to_array<uint8_t>( { 0x42, 0x02, 0x08, 0x05, 0x42, 0x04, 0x12, 0x02, 'h', 'i' } );
 	constexpr auto diff_tag_replace =
 	  std::to_array<uint8_t>( { 0x42, 0x02, 0x08, 0x05, 0x4a, 0x04, 0x12, 0x02, 'h', 'i' } );
-	if ( !decode( bytes_of( same_tag_merge ), rx ) || rx.sub.index() != 1 || pb::get_if<1>( &rx.sub )->x != 5 ||
+	if ( !wide::decode( bytes_of( same_tag_merge ), rx ) || rx.sub.index() != 1 || pb::get_if<1>( &rx.sub )->x != 5 ||
 	     pb::get_if<1>( &rx.sub )->label != "hi" )
 		return false;
-	if ( !decode( bytes_of( diff_tag_replace ), rx ) || rx.sub.index() != 2 || pb::get_if<2>( &rx.sub )->x != 0 ||
+	if ( !wide::decode( bytes_of( diff_tag_replace ), rx ) || rx.sub.index() != 2 || pb::get_if<2>( &rx.sub )->x != 0 ||
 	     pb::get_if<2>( &rx.sub )->label != "hi" )
 		return false;
 	return true;

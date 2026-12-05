@@ -1,6 +1,3 @@
-#ifndef MICROPB_WIDE_TABLES
-#define MICROPB_WIDE_TABLES
-#endif
 #include <array>
 #include <cstring>
 #include <optional>
@@ -81,6 +78,7 @@ namespace {
 
 using plain_table = d::field_table<d::field_list_of<plain>>;
 using holder_table = d::field_table<d::field_list_of<holder>>;
+using full_engine = d::engine<d::pack_features( pb::all_features )>;
 constexpr const d::value_desc& p = d::value_descriptor<plain>::value;
 constexpr const d::value_desc& h = d::value_descriptor<holder>::value;
 
@@ -92,7 +90,7 @@ consteval d::field_entry entry_at( size_t index )
 	d::field_entry entry{};
 	for ( size_t i = 0; i <= index; ++i )
 	{
-		entry = d::decode_entry( Table::value.words.data(), pos, prev );
+		entry = full_engine::decode_entry( Table::value.words.data(), pos, prev );
 		prev = entry.number;
 	}
 	return entry;
@@ -104,7 +102,7 @@ consteval d::value_desc type_at( size_t index )
 	const d::value_desc* const* subs = nullptr;
 	if constexpr ( Table::layout.subs_n > 0 )
 		subs = Table::value.subs.data();
-	return d::resolve_type( subs, entry_at<Table>( index ) );
+	return full_engine::resolve_type( subs, entry_at<Table>( index ) );
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -211,7 +209,7 @@ bool test_sequence_accessor()
 	std::array<int32_t, 2> block{ 5, 6 };
 	span.bind( &view, block.data(), 2 );
 	return view.data() == block.data() && view.size() == 2 && span.element_align == alignof( int32_t ) &&
-	       span.construct == &d::construct_item<int32_t> && span.reserve == &d::reserve &&
+	       span.construct == &d::construct_item<int32_t> &&
 	       d::value_descriptor<pb::repeated<float, 4>>::value.sequence->span == nullptr &&
 	       d::value_descriptor<std::array<float, 2>>::value.sequence->span == nullptr;
 }
@@ -233,10 +231,10 @@ bool test_block_bound()
 	constexpr std::array<uint8_t, 1> value{ 0x05 };
 	const pb::field_key key{ 1, pb::wire_type::VARINT };
 
-	d::decode_context record{ pb::reader( value ), &memory, nullptr };
-	d::decode_repeated( record, key, desc, &view );
-	d::decode_context element{ pb::reader( value ), &memory, nullptr };
-	d::decode_element( element, key.type, desc, &view );
+	full_engine::decode_context record{ full_engine::reader_t( value ), &memory, &full_engine::reserve };
+	full_engine::decode_repeated( record, key, desc, &view );
+	full_engine::decode_context element{ full_engine::reader_t( value ), &memory, &full_engine::reserve };
+	full_engine::decode_element( element, key.type, desc, &view );
 	return record.in.failed() && record.in.status().error() == pb::error::ARENA_FULL && element.in.failed() &&
 	       element.in.status().error() == pb::error::TRUNCATED && memory.used() == 0 && view.data() == first &&
 	       view.size() == 2;
@@ -632,14 +630,14 @@ bool test_wide_entries()
 	tx.max_tag_scalar = 999;
 
 	std::array<uint8_t, 128> wire{};
-	const auto n = pb::encode( tx, wire );
-	if ( !n || pb::encoded_size( tx ) != *n )
+	const auto n = pb::codec<pb::all_features>::encode( tx, wire );
+	if ( !n || pb::codec<pb::all_features>::encoded_size( tx ) != *n )
 		return false;
 
 	wide_msg rx{};
 	rx.first.emplace<1>( alt_tag<0>{ 9 } );
 	rx.second = int32_t{ 5 };
-	if ( !pb::decode( std::span<const uint8_t>( wire ).first( *n ), rx ) )
+	if ( !pb::codec<pb::all_features>::decode( std::span<const uint8_t>( wire ).first( *n ), rx ) )
 		return false;
 
 	const auto* a33 = pb::get_if<33>( &rx.first );
@@ -989,12 +987,12 @@ bool test_wide_compound_types()
 	tx.f73 = alt_tag<73>{ 33 };
 
 	std::array<uint8_t, 64> wire{};
-	const auto n = pb::encode( tx, wire );
-	if ( !n || pb::encoded_size( tx ) != *n )
+	const auto n = pb::codec<pb::all_features>::encode( tx, wire );
+	if ( !n || pb::codec<pb::all_features>::encoded_size( tx ) != *n )
 		return false;
 
 	many_compounds rx{};
-	if ( !pb::decode( std::span<const uint8_t>( wire ).first( *n ), rx ) )
+	if ( !pb::codec<pb::all_features>::decode( std::span<const uint8_t>( wire ).first( *n ), rx ) )
 		return false;
 	return rx.f0 && rx.f0->v == 11 && !rx.f1.has_value() && rx.f72 && rx.f72->v == 22 && rx.f73 && rx.f73->v == 33;
 }

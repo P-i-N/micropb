@@ -2,7 +2,7 @@
 
 #include <micropb/micropb.hpp>
 
-// Field number > 4095 requires MICROPB_WIDE_TABLES.
+// Field number > 4095 requires table_format::WIDE in pb::feature_set.
 struct wide_tag
 {
 	uint32_t x;

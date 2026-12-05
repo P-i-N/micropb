@@ -2,9 +2,6 @@
 #include "vectors/messages.hpp"
 #include "vectors/vectors.hpp"
 
-#ifndef MICROPB_WIDE_TABLES
-#define MICROPB_WIDE_TABLES
-#endif
 #include <algorithm>
 #include <array>
 #include <span>
@@ -26,14 +23,14 @@ using namespace messages;
 constexpr uint8_t guard = 0xAA;
 
 /// `encode` writes exactly `expected`, and `encoded_size` agrees.
-template <typename T, size_t N>
+template <pb::feature_set F = pb::default_features, typename T, size_t N>
 bool matches( const T& value, const std::array<uint8_t, N>& expected )
 {
 	std::array<uint8_t, N + 1> buffer{};
 	buffer.fill( guard );
 
-	const auto size = encode( value, std::span( buffer ).first( N ) );
-	return size && *size == N && encoded_size( value ) == N &&
+	const auto size = pb::codec<F>::encode( value, std::span( buffer ).first( N ) );
+	return size && *size == N && pb::codec<F>::encoded_size( value ) == N &&
 	       std::equal( expected.begin(), expected.end(), buffer.begin() ) && buffer[N] == guard;
 }
 
@@ -475,12 +472,13 @@ bool test_encode_same_type_oneof()
 	same_type_oneof fx{};
 	fx.delta.emplace<3>( -2 );
 
-	return matches( err, std::array<uint8_t, 7>{ 0x08, 0x07, 0x12, 0x03, 0x62, 0x61, 0x64 } ) &&
-	       matches( info, std::array<uint8_t, 6>{ 0x08, 0x07, 0x1a, 0x02, 0x6f, 0x6b } ) &&
-	       matches( html, std::array<uint8_t, 7>{ 0x08, 0x07, 0x22, 0x03, 0x3c, 0x62, 0x3e } ) &&
-	       matches( raw, std::array<uint8_t, 11>{ 0x28, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 } ) &&
-	       matches( zz, std::array<uint8_t, 2>{ 0x30, 0x03 } ) &&
-	       matches( fx, std::array<uint8_t, 5>{ 0x3d, 0xfe, 0xff, 0xff, 0xff } );
+	return matches<pb::all_features>( err, std::array<uint8_t, 7>{ 0x08, 0x07, 0x12, 0x03, 0x62, 0x61, 0x64 } ) &&
+	       matches<pb::all_features>( info, std::array<uint8_t, 6>{ 0x08, 0x07, 0x1a, 0x02, 0x6f, 0x6b } ) &&
+	       matches<pb::all_features>( html, std::array<uint8_t, 7>{ 0x08, 0x07, 0x22, 0x03, 0x3c, 0x62, 0x3e } ) &&
+	       matches<pb::all_features>(
+	         raw, std::array<uint8_t, 11>{ 0x28, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 } ) &&
+	       matches<pb::all_features>( zz, std::array<uint8_t, 2>{ 0x30, 0x03 } ) &&
+	       matches<pb::all_features>( fx, std::array<uint8_t, 5>{ 0x3d, 0xfe, 0xff, 0xff, 0xff } );
 }
 
 /// `pb::encode( msg, pb::writer& )` appends to an existing writer and returns the bytes written by that call.

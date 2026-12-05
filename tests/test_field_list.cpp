@@ -302,10 +302,12 @@ static_assert( layout.entries[0].number == 1 && layout.entries[1].number == 2 &&
                layout.entries[3].number == 4 && layout.entries[4].number == 5 && layout.entries[5].number == 10 &&
                layout.entries[6].number == 11 );
 static_assert( layout.entries[2].offset == offsetof( manual::message, key ) && layout.entries[2].alternative == 0 &&
-               layout.subs[layout.entries[2].sub_idx] == &d::value_descriptor<std::array<uint8_t, 4>>::value );
+               message_table::value.subs[layout.entries[2].sub_idx] ==
+                 &d::value_descriptor<std::array<uint8_t, 4>>::value );
 static_assert( layout.entries[5].offset == offsetof( manual::message, choice ) && layout.entries[5].alternative == 1 &&
                layout.entries[6].alternative == 2 &&
-               layout.subs[layout.entries[6].sub_idx] == &d::value_descriptor<decltype( manual::message::choice )>::value );
+               message_table::value.subs[layout.entries[6].sub_idx] ==
+                 &d::value_descriptor<decltype( manual::message::choice )>::value );
 static_assert( d::value_descriptor<manual::empty>::value.words == 0 &&
                d::value_descriptor<manual::empty>::value.table == nullptr );
 static_assert( d::value_descriptor<manual::shared_offset>::value.words == 5 );
@@ -540,8 +542,8 @@ bool test_mutual_and_oneof_and_map_recursion()
 
 bool test_max_depth()
 {
-	// Build a chain of depth MICROPB_MAX_DEPTH (32 nested submessages): must encode and decode.
-	constexpr size_t limit = d::max_depth;
+	// Build a chain of depth `default_features.max_depth` (32 nested submessages): must encode and decode.
+	constexpr size_t limit = pb::default_features.max_depth;
 	std::array<manual::list_node, limit + 2> chain{};
 	for ( size_t i = 0; i < chain.size(); ++i )
 		chain[i].id = static_cast<int32_t>( i + 1 );
@@ -569,7 +571,7 @@ bool test_max_depth()
 	if ( cur->id != static_cast<int32_t>( limit + 1 ) || cur->next != nullptr )
 		return false;
 
-	// Depth MICROPB_MAX_DEPTH + 1: encode fails with MAX_DEPTH_EXCEEDED.
+	// Depth `limit + 1`: encode fails with MAX_DEPTH_EXCEEDED.
 	chain[limit].next = &chain[limit + 1];
 	const auto deep_enc = pb::encode( chain[0], std::span<uint8_t>( wire ) );
 	if ( deep_enc || deep_enc.error() != pb::error::MAX_DEPTH_EXCEEDED )
@@ -584,7 +586,7 @@ bool test_max_depth()
 	if ( cyc_enc || cyc_enc.error() != pb::error::MAX_DEPTH_EXCEEDED || cyc_sz == 0 )
 		return false;
 
-	// Wire payload nested to MICROPB_MAX_DEPTH + 1: decode fails with MAX_DEPTH_EXCEEDED.
+	// Wire payload nested to `limit + 1`: decode fails with MAX_DEPTH_EXCEEDED.
 	// Wrap the depth-`limit` wire message in one more field-2 submessage envelope.
 	std::array<uint8_t, limit * 8 + 80> deep_wire{};
 	pb::writer w( deep_wire );
