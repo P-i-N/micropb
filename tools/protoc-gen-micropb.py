@@ -268,6 +268,14 @@ def stem(proto_name):
     return re.sub(r"\.proto$", "", proto_name)
 
 
+def messages_alias_name(proto_name):
+    """`sub/dir/my-app.proto` gives `my_app_messages`."""
+    base = re.sub(r"[^A-Za-z0-9_]", "_", os.path.basename(stem(proto_name)))
+    if not base or base[0].isdigit():
+        base = "_" + base
+    return ident(base + "_messages")
+
+
 def screaming_case(name):
     """`RxMode` and `rx_mode` give `RX_MODE`."""
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).upper()
@@ -806,6 +814,11 @@ class Header:
         if forward:
             blocks.append("\n".join(f"struct {each.name};" for each in forward))
         blocks += [self.struct_text(each) for each in ordered]
+        if ordered:
+            alias = messages_alias_name(self.file.name)
+            if alias in names:
+                raise self.error(f"two types have the C++ name {alias}")
+            blocks.append(f"using {alias} = pb::type_list<{', '.join(each.name for each in ordered)}>;")
         body = "\n\n".join(blocks)
         enum_traits = "\n\n".join(self.enum_traits_text(each) for each in enums)
         lists = "\n\n".join(self.field_lists)
