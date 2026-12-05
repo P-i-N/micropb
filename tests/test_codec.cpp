@@ -166,7 +166,7 @@ bool test_optional_accessor()
 	using opt = pb::optional<plain>;
 	const d::value_desc& desc = d::value_descriptor<opt>::value;
 	opt value;
-	if ( desc.kind != K::OPTIONAL || desc.inner != &d::value_descriptor<plain>::value ||
+	if ( desc.kind != K::OPTIONAL || desc.words != sizeof( plain ) || desc.inner != &d::value_descriptor<plain>::value ||
 	     *static_cast<const bool*>( d::member_at( &value, desc.words ) ) )
 		return false;
 
@@ -174,7 +174,7 @@ bool test_optional_accessor()
 	if ( !*static_cast<const bool*>( d::member_at( &value, desc.words ) ) || value->b != 7 )
 		return false;
 
-	d::reset_value( desc, &value );
+	std::memset( static_cast<void*>( &value ), 0, sizeof value );
 	return !value.has_value() && !*static_cast<const bool*>( d::member_at( &value, desc.words ) );
 }
 

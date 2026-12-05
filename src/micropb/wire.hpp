@@ -80,7 +80,7 @@ struct writer
 
 	constexpr void write_key( uint32_t number, wire_type type )
 	{
-		write_varint( ( static_cast<uint64_t>( number ) << 3 ) | static_cast<uint64_t>( type ) );
+		write_varint( ( number << 3 ) | static_cast<uint32_t>( type ) );
 	}
 
 	/// Counts `count` bytes and writes nothing. The count stops at the largest

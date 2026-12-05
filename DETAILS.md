@@ -59,7 +59,7 @@ constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
 ### Decode rules
 
 * `decode` reads one message from `in` and returns `in.size()` on success.
-* It resets `msg` before reading, so you can reuse one struct across messages (`pb::repeated` and `pb::bytes` reset size to 0; `pb::string` resets size to 0 and writes `'\0'` at index 0; `std::span<const T>` becomes empty).
+* It zero-initializes `msg` (`std::memset`) before reading, so you can reuse one struct across messages (`pb::repeated`, `pb::bytes`, and `pb::string` reset to empty, `pb::optional` disengages, `pb::oneof` resets to unset, and `std::span<const T>` becomes empty; unmapped C++ members outside `pb::fields_of` are also zeroed).
 * New `pb::optional` values and switched `pb::oneof` alternatives also start from the proto3 zero/empty state; C++ default member initializers inside them do not persist.
 * Unknown field numbers are skipped, preserving forward compatibility. Known field numbers arriving with an unexpected wire type fail with `pb::error::WIRE_TYPE_MISMATCH`.
 * Duplicate scalar fields keep the last value; duplicate nested messages merge; duplicate `oneof` fields keep the last alternative; repeated scalar fields accept packed, unpacked, or mixed encodings.
@@ -243,8 +243,8 @@ Proto3 grammar and field-table consistency are enforced by `protoc` and `tools/p
 
 | Configuration (default small-ROM mode) | Arm Cortex-M4 / M33 (`-mthumb`, B) | x86-64 without `.eh_frame` (B) | x86-64 with `.eh_frame` (B) |
 | --- | ---: | ---: | ---: |
-| 16 message types | **4,170** | 6,508 | 7,884 |
-| 32 message types | **4,850** | 7,548 | 8,924 |
+| 16 message types | **3,858** | 6,092 | 7,340 |
+| 32 message types | **4,538** | 7,132 | 8,380 |
 | Each additional 8-field type | **42** | 65 | 65 |
 
 For side-by-side measurements against NanoPB, see [Binary size comparison](#binary-size-comparison).
@@ -482,30 +482,30 @@ Measured on the `size_report` schema (an envelope `oneof` holding 1, 16, or 32 d
 
 | Configuration (`-mcpu=cortex-m4 -mthumb`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (default)** | **3,482 B** | **4,170 B** | **4,850 B** | **42 B** |
-| **MicroPB (`MICROPB_FAST`)** | **4,132 B** | **4,820 B** | **5,500 B** | **42 B** |
+| **MicroPB (default)** | **3,170 B** | **3,858 B** | **4,538 B** | **42 B** |
+| **MicroPB (`MICROPB_FAST`)** | **3,786 B** | **4,474 B** | **5,154 B** | **42 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,150 B | 6,414 B | 7,774 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,210 B | 6,606 B | 8,078 B | 92 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 6,616 B | 7,880 B | 9,240 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 6,676 B | 8,072 B | 9,544 B | 92 B |
 
-*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is `3,484 / 4,172 / 4,852 B` default and `4,132 / 4,820 / 5,500 B` with `MICROPB_FAST` (`42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
+*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is identical at `3,170 / 3,858 / 4,538 B` default and `3,786 / 4,474 / 5,154 B` with `MICROPB_FAST` (`42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
 
-* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, and `pb::oneof` direct tag access make MicroPB smaller than every NanoPB configuration on both base runtime (`1.7–3.2 KB` smaller at 1 type, `2.9–4.7 KB` smaller at 32 types in default mode; `1.0–2.5 KB` / `2.3–4.0 KB` smaller with `MICROPB_FAST`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
+* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, and `pb::oneof` direct tag access make MicroPB smaller than every NanoPB configuration on both base runtime (`2.0–3.5 KB` smaller at 1 type, `3.2–5.0 KB` smaller at 32 types in default mode; `1.4–2.9 KB` / `2.6–4.4 KB` smaller with `MICROPB_FAST`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
 * **External symbols:** `arm-none-eabi-nm -u` shows that MicroPB references only `memcpy`, `memmove`, and `memset` (no 64-bit division helpers or C++ runtime symbols).
 
 #### Linux x86-64 (`GCC 16.2.1 -Os`)
 
 | Configuration (no `.eh_frame`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (default)** | **5,444 B** | **6,508 B** | **7,548 B** | **65 B** |
-| **MicroPB (`MICROPB_FAST`)** | **6,546 B** | **7,610 B** | **8,650 B** | **65 B** |
+| **MicroPB (default)** | **5,028 B** | **6,092 B** | **7,132 B** | **65 B** |
+| **MicroPB (`MICROPB_FAST`)** | **5,991 B** | **7,055 B** | **8,095 B** | **65 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,405 B | 10,029 B | 11,773 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,489 B | 10,366 B | 12,318 B | 122 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 10,413 B | 12,037 B | 13,781 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 10,497 B | 12,374 B | 14,326 B | 122 B |
 
-*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `6,820 / 7,884 / 8,924 B` for MicroPB default, `8,002 / 9,066 / 10,106 B` for MicroPB `MICROPB_FAST`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
+*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `6,276 / 7,340 / 8,380 B` for MicroPB default, `7,239 / 8,303 / 9,343 B` for MicroPB `MICROPB_FAST`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
 
 ### Encode and decode speed comparison
 
@@ -571,7 +571,7 @@ ctest --test-dir .build --output-on-failure
 * **Out of scope:** proto2, editions, groups, well-known types (`Any`, `Timestamp`), JSON, unknown-field preservation, and streaming I/O.
 * **Runtime-only codec:** `encode`, `decode`, and `encoded_size` read members via byte offsets and cannot run in `constexpr` evaluation.
 * **Build macros** (define identically across all translation units in a binary):
-  * `MICROPB_FAST`: enables speed-oriented fast paths (1-byte varint fast path, inline scalar dispatch in `emit_message`/`decode_message`/`reset_message`, two-pass cursor field lookup, and bulk packed scalar encode/decode). Without it (default), MicroPB minimizes ROM size.
+  * `MICROPB_FAST`: enables speed-oriented fast paths (1-byte varint fast path, inline scalar dispatch in `emit_message`/`decode_message`, two-pass cursor field lookup, and bulk packed scalar encode/decode). Without it (default), MicroPB minimizes ROM size.
   * `MICROPB_WIDE_TABLES`: enables 5-halfword field entries for schemas that exceed the compact table limits below.
   * `MICROPB_MAX_DEPTH`: maximum nested submessage depth for `encode` and `decode` (default `32`).
 * **Limits:** by default, compact field tables support field numbers up to `4095`, member offsets up to `4095` bytes, up to `73` distinct compound types per message, and one `pb::oneof` of up to `32` alternatives per message. Define `MICROPB_WIDE_TABLES` to support field numbers up to `2^29 - 1`, member offsets up to `65535` bytes, up to `255` compound types, multiple `pb::oneof` members, and up to `255` alternatives per `oneof`. Submessage nesting is bounded by `MICROPB_MAX_DEPTH` (default `32`).

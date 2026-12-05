@@ -21,8 +21,8 @@
 // Part 1 makes descriptors: constant tables that say where each field of a
 // message is and how to read and write it. Templates make them at compile
 // time from the field list of each message type (`pb::fields_of`).
-// Part 2 is the interpreter: functions that are not templates. They encode,
-// decode and reset each message type from its descriptors.
+// Part 2 is the interpreter: functions that are not templates. They encode and
+// decode each message type from its descriptors.
 
 namespace pb {
 
@@ -265,6 +265,8 @@ struct oneof_access
 	template <typename O>
 	static constexpr size_t storage_offset = offsetof( O, _storage );
 	template <typename O>
+	static constexpr size_t storage_size = sizeof( decltype( std::declval<O>()._storage ) );
+	template <typename O>
 	static constexpr size_t index_offset = offsetof( O, _index );
 	template <typename O>
 	static constexpr size_t index_size = sizeof( typename O::index_type );
@@ -298,7 +300,7 @@ void bind_span( void* sequence, void* data, size_t count )
 }
 
 /// Constructor of the element of `std::span<const T>`. Starts the lifetime of
-/// an `E` object in raw arena storage before `reset_value` writes its members.
+/// an `E` object in raw arena storage before `decode_element` clears and fills it.
 template <typename E>
 void construct_item( void* item )
 {
@@ -316,6 +318,7 @@ template <typename T>
 	{
 		if constexpr ( std::is_default_constructible_v<T> )
 			::new ( target ) T();
+		std::memset( target, 0, sizeof( T ) );
 	}
 	return target;
 }
@@ -331,6 +334,7 @@ template <typename M>
 void decode_map_entry( decode_context& ctx, wire_type wire, const sequence_desc& sequence, void* value )
 {
 	typename M::value_type entry{};
+	std::memset( static_cast<void*>( &entry ), 0, sizeof entry );
 	decode_value( ctx, wire, *sequence.element, &entry );
 	if ( ctx.in.failed() )
 		return;
@@ -458,6 +462,7 @@ template <typename V, int_encoding... AltEncodings>
 [[nodiscard]] consteval value_desc describe_oneof()
 {
 	static_assert( oneof_access::storage_offset<V> == 0 );
+	static_assert( oneof_access::index_offset<V> == oneof_access::storage_size<V> );
 	static_assert( oneof_access::index_size<V> == 1 );
 	static_assert( oneof_access::index_offset<V> <= max_offset,
 	               "pb: member_offset_too_large: a member must be at an offset of 65535 bytes or less" );
@@ -824,6 +829,7 @@ template <typename T, int_encoding Encoding>
 	else if constexpr ( kind == field_kind::OPTIONAL )
 	{
 		static_assert( optional_access::storage_offset<T> == 0 );
+		static_assert( optional_access::flag_offset<T> == sizeof( typename T::value_type ) );
 		static_assert( optional_access::flag_offset<T> <= max_offset,
 		               "pb: member_offset_too_large: a member must be at an offset of 65535 bytes or less" );
 		return { .kind = kind,
@@ -1047,13 +1053,15 @@ inline void emit_scalar( writer& sink, uint8_t code, uint64_t bits )
 	}
 }
 
-/// Writes a string or bytes field. `always` is `true` for explicit presence.
-inline void emit_bytes( writer& sink, uint32_t number, std::span<const uint8_t> bytes, bool always )
+inline constexpr uint32_t emit_always_flag = 0x80000000u;
+
+/// Writes a string or bytes field. Bit 31 of `number` selects explicit presence.
+inline void emit_bytes( writer& sink, uint32_t number, std::span<const uint8_t> bytes )
 {
-	if ( !always && bytes.empty() )
+	if ( ( number & emit_always_flag ) == 0 && bytes.empty() )
 		return;
 
-	sink.write_key( number, wire_type::LENGTH_DELIMITED );
+	sink.write_key( number & ~emit_always_flag, wire_type::LENGTH_DELIMITED );
 	sink.write_varint( bytes.size() );
 	sink.write_bytes( bytes );
 }
@@ -1178,18 +1186,19 @@ inline void emit_packed( writer& sink, uint32_t number, const sequence_desc& seq
 #endif
 }
 
-/// Writes one field. `always` is `true` for explicit presence: the function
-/// writes the field also when its value is the default value.
-inline void emit_value( writer& sink, uint32_t number, const value_desc& type, const void* value, bool always )
+/// Writes one field. Bit 31 of `number` (`emit_always_flag`) selects explicit
+/// presence: the function writes the field also when its value is the default value.
+inline void emit_value( writer& sink, uint32_t number, const value_desc& type, const void* value )
 {
+	const uint32_t field_number = number & ~emit_always_flag;
 	switch ( type.kind )
 	{
 		case field_kind::SCALAR: {
 			// Zero bits mean the default value. `-0.0` has a sign bit, so the codec writes it.
 			const uint64_t bits = load_scalar( value, type.scalar );
-			if ( always || bits != 0 )
+			if ( ( number & emit_always_flag ) != 0 || bits != 0 )
 			{
-				sink.write_key( number, wire_of_scalar( type.scalar ) );
+				sink.write_key( field_number, wire_of_scalar( type.scalar ) );
 				emit_scalar( sink, type.scalar, bits );
 			}
 			break;
@@ -1218,10 +1227,10 @@ inline void emit_value( writer& sink, uint32_t number, const value_desc& type, c
 			{
 				std::memcpy( static_cast<void*>( &bytes ), value, sizeof bytes );
 			}
-			emit_bytes( sink, number, bytes, always );
+			emit_bytes( sink, number, bytes );
 			break;
 		}
-		case field_kind::MESSAGE: emit_submessage( sink, number, type, value ); break;
+		case field_kind::MESSAGE: emit_submessage( sink, field_number, type, value ); break;
 		case field_kind::OPTIONAL:
 		case field_kind::POINTER: {
 			const value_desc* inner;
@@ -1239,7 +1248,7 @@ inline void emit_value( writer& sink, uint32_t number, const value_desc& type, c
 					break;
 				inner = type.pointer->value;
 			}
-			emit_value( sink, number, *inner, held, true );
+			emit_value( sink, number | emit_always_flag, *inner, held );
 			break;
 		}
 		case field_kind::REPEATED: {
@@ -1252,11 +1261,11 @@ inline void emit_value( writer& sink, uint32_t number, const value_desc& type, c
 			if ( element.kind != field_kind::SCALAR )
 			{
 				for ( size_t i = 0; i < items.count; ++i )
-					emit_value( sink, number, element, member_at( items.data, i * sequence.element_size ), true );
+					emit_value( sink, number | emit_always_flag, element, member_at( items.data, i * sequence.element_size ) );
 				break;
 			}
 
-			emit_packed( sink, number, sequence, items );
+			emit_packed( sink, field_number, sequence, items );
 			break;
 		}
 		case field_kind::ONEOF:
@@ -1271,7 +1280,7 @@ inline void emit_message( writer& sink, const value_desc& message, const void* o
 	const value_desc* const* subs = message_subs( message );
 	const uint16_t* words = message_words( message );
 	const size_t total_words = message_word_count( message );
-	const bool always = ( message.words & message_always_emit ) != 0;
+	const uint32_t always_flag = ( message.words & message_always_emit ) != 0 ? emit_always_flag : 0;
 	uint32_t prev = 0;
 	for ( size_t pos = 0; pos < total_words; )
 	{
@@ -1285,7 +1294,7 @@ inline void emit_message( writer& sink, const value_desc& message, const void* o
 				prev += ( ( w0 >> 12 ) & 7u ) + 1u;
 				++pos;
 				const uint64_t bits = load_scalar( member_at( object, ( w0 >> 5 ) & 0x7Fu ), op );
-				if ( always || bits != 0 )
+				if ( always_flag != 0 || bits != 0 )
 				{
 					sink.write_key( prev, wire_of_scalar( op ) );
 					emit_scalar( sink, op, bits );
@@ -1301,12 +1310,12 @@ inline void emit_message( writer& sink, const value_desc& message, const void* o
 		const void* member = member_at( object, field.offset );
 		if ( field.alternative == 0 )
 		{
-			emit_value( sink, field.number, type, member, always );
+			emit_value( sink, field.number | always_flag, type, member );
 			continue;
 		}
 
 		if ( oneof_index( type, member ) == field.alternative )
-			emit_value( sink, field.number, *type.oneof[field.alternative - 1], member, true );
+			emit_value( sink, field.number | emit_always_flag, *type.oneof[field.alternative - 1], member );
 	}
 }
 
@@ -1321,13 +1330,6 @@ MICROPB_ENTRY inline std::expected<size_t, error> encode(
 	if ( !sink.fits() )
 		return std::unexpected( error::BUFFER_TOO_SMALL );
 	return sink.size() - start;
-}
-
-MICROPB_ENTRY inline std::expected<size_t, error> encode(
-  const value_desc& message, const void* object, std::span<uint8_t> out )
-{
-	writer sink( out );
-	return encode( message, object, sink );
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1384,92 +1386,6 @@ MICROPB_ENTRY inline std::expected<size_t, error> encode(
 		case wire_type::FIXED32: return in.read_fixed32();
 		case wire_type::FIXED64: return in.read_fixed64();
 		default: return in.read_varint();
-	}
-}
-
-inline void reset_message( const value_desc& message, void* object );
-
-/// Sets the value at `value` to its initial state. A `pb::repeated` keeps its
-/// storage and only gets the count 0. A `std::span<const T>` becomes empty and
-/// loses its block.
-inline void reset_value( const value_desc& type, void* value )
-{
-	switch ( type.kind )
-	{
-		case field_kind::SCALAR: std::memset( value, 0, size_t{ 1 } << ( type.scalar & scalar_size_mask ) ); break;
-		case field_kind::FIXED_BYTES: std::memset( value, 0, type.size ); break;
-		case field_kind::STRING:
-			if ( type.sequence == nullptr )
-			{
-				const std::string_view empty;
-				std::memcpy( value, static_cast<const void*>( &empty ), sizeof empty );
-				break;
-			}
-			*static_cast<char*>( value ) = '\0';
-			[[fallthrough]];
-		case field_kind::BYTES:
-			if ( type.sequence == nullptr )
-			{
-				const std::span<const uint8_t> empty;
-				std::memcpy( value, static_cast<const void*>( &empty ), sizeof empty );
-				break;
-			}
-			[[fallthrough]];
-		case field_kind::REPEATED:
-			if ( type.sequence->storage == sequence_storage::ACCESSOR )
-			{
-				if ( type.sequence->span->bind != nullptr )
-					type.sequence->span->bind( value, nullptr, 0 );
-			}
-			else if ( is_repeated_storage( type.sequence->storage ) )
-				store_count( *type.sequence, value, 0 );
-			break;
-		case field_kind::MESSAGE: reset_message( type, value ); break;
-		case field_kind::OPTIONAL: *static_cast<bool*>( member_at( value, type.words ) ) = false; break;
-		case field_kind::ONEOF: set_oneof_index( type, value, 0 ); break;
-		case field_kind::POINTER: {
-			const void* empty = nullptr;
-			std::memcpy( value, &empty, sizeof empty );
-			break;
-		}
-	}
-}
-
-/// Resets each member of the message at `object`, also in a nested message.
-inline void reset_message( const value_desc& message, void* object )
-{
-	const value_desc* const* subs = message_subs( message );
-	const uint16_t* words = message_words( message );
-	const size_t total_words = message_word_count( message );
-	for ( size_t pos = 0; pos < total_words; )
-	{
-#ifdef MICROPB_FAST
-		const uint16_t w0 = words[pos];
-		if ( ( w0 & 0x8000u ) == 0 )
-		{
-			const auto op = static_cast<uint8_t>( w0 & 0x1Fu );
-			if ( op < op_string )
-			{
-				++pos;
-				std::memset( member_at( object, ( w0 >> 5 ) & 0x7Fu ), 0, size_t{ 1 } << ( op & scalar_size_mask ) );
-				continue;
-			}
-		}
-		else if ( ( ( w0 >> 8 ) & 0x7Fu ) > op_oneof_base && ( w0 >> 8 ) != 0xFFu )
-		{
-			// Skip extra alternatives of a 2-halfword oneof without decoding the entry.
-			pos += 2;
-			continue;
-		}
-#endif
-
-		// A `pb::oneof` member has one entry for each alternative. Reset it one time.
-		const field_entry field = decode_entry( words, pos, 0 );
-		if ( field.alternative <= 1 )
-		{
-			const value_desc type = resolve_type( subs, field );
-			reset_value( type, member_at( object, field.offset ) );
-		}
 	}
 }
 
@@ -1604,7 +1520,7 @@ inline void decode_element( decode_context& ctx, wire_type wire, const sequence_
 	void* item = member_at( items.data, items.count * sequence.element_size );
 	if ( span != nullptr && span->construct != nullptr )
 		span->construct( item );
-	reset_value( *sequence.element, item );
+	std::memset( item, 0, sequence.element_size );
 	decode_value( ctx, wire, *sequence.element, item );
 	if ( in.failed() )
 		return;
@@ -1782,7 +1698,6 @@ inline void decode_value( decode_context& ctx, wire_type wire, const value_desc&
 		// A new value starts from the reset state, as each member of `msg` does.
 		const value_desc* inner;
 		void* held = value;
-		bool fresh = false;
 		if ( type.kind == field_kind::OPTIONAL )
 		{
 			inner = type.inner;
@@ -1790,7 +1705,7 @@ inline void decode_value( decode_context& ctx, wire_type wire, const value_desc&
 			if ( !*has )
 			{
 				*has = true;
-				fresh = true;
+				std::memset( value, 0, type.words );
 			}
 		}
 		else
@@ -1803,11 +1718,8 @@ inline void decode_value( decode_context& ctx, wire_type wire, const value_desc&
 				if ( held == nullptr )
 					return in.fail( error::ARENA_FULL );
 				std::memcpy( value, &held, sizeof held );
-				fresh = true;
 			}
 		}
-		if ( fresh )
-			reset_value( *inner, held );
 		return decode_value( ctx, wire, *inner, held );
 	}
 
@@ -2007,17 +1919,21 @@ inline void decode_message( decode_context& ctx, const value_desc& message, void
 
 		if ( oneof_index( type, member ) != field.alternative )
 		{
+			std::memset( member, 0, type.words );
 			set_oneof_index( type, member, field.alternative );
-			reset_value( alternative, member );
 		}
 		decode_value( ctx, key.type, alternative, member );
 	}
 }
 
-[[nodiscard]] inline std::expected<size_t, error> decode_root(
-  const value_desc& message, std::span<const uint8_t> in, void* object, arena* memory, view_copier copy )
+[[nodiscard]] inline std::expected<size_t, error> decode_root( const value_desc& message,
+                                                               std::span<const uint8_t> in,
+                                                               void* object,
+                                                               size_t object_size,
+                                                               arena* memory,
+                                                               view_copier copy )
 {
-	reset_message( message, object );
+	std::memset( object, 0, object_size );
 
 	decode_context ctx{ reader( in ), memory, copy };
 	decode_message( ctx, message, object );
@@ -2028,15 +1944,15 @@ inline void decode_message( decode_context& ctx, const value_desc& message, void
 
 /// `memory` is null for a message without a `std::span<const T>` repeated field or message pointer.
 MICROPB_ENTRY inline std::expected<size_t, error> decode(
-  const value_desc& message, std::span<const uint8_t> in, void* object, arena* memory )
+  const value_desc& message, std::span<const uint8_t> in, void* object, size_t object_size, arena* memory )
 {
-	return decode_root( message, in, object, memory, nullptr );
+	return decode_root( message, in, object, object_size, memory, nullptr );
 }
 
 MICROPB_ENTRY inline std::expected<size_t, error> decode_copy(
-  const value_desc& message, std::span<const uint8_t> in, void* object, arena& memory )
+  const value_desc& message, std::span<const uint8_t> in, void* object, size_t object_size, arena& memory )
 {
-	return decode_root( message, in, object, &memory, copy_view );
+	return decode_root( message, in, object, object_size, &memory, copy_view );
 }
 
 #undef MICROPB_ENTRY
@@ -2067,7 +1983,8 @@ template <typename T>
 template <typename T>
 [[nodiscard]] std::expected<size_t, error> encode( const T& msg, std::span<uint8_t> out )
 {
-	return detail::encode( detail::value_descriptor<T>::value, &msg, out );
+	writer sink( out );
+	return detail::encode( detail::value_descriptor<T>::value, &msg, sink );
 }
 
 /// Decodes the proto3 message in `in` into `msg` and returns `in.size()`. Resets
@@ -2087,8 +2004,8 @@ template <typename T>
 {
 	detail::check_decodable<T>();
 	if ( !zero_copy )
-		return detail::decode_copy( detail::value_descriptor<T>::value, in, &msg, memory );
-	return detail::decode( detail::value_descriptor<T>::value, in, &msg, &memory );
+		return detail::decode_copy( detail::value_descriptor<T>::value, in, &msg, sizeof( T ), memory );
+	return detail::decode( detail::value_descriptor<T>::value, in, &msg, sizeof( T ), &memory );
 }
 
 /// `decode` with caller-owned scratch bytes (`std::span<uint8_t>`, a
@@ -2111,7 +2028,7 @@ template <typename T>
 {
 	detail::check_decodable<T>();
 	detail::check_no_arena<T>();
-	return detail::decode( detail::value_descriptor<T>::value, in, &msg, nullptr );
+	return detail::decode( detail::value_descriptor<T>::value, in, &msg, sizeof( T ), nullptr );
 }
 
 } // namespace pb
