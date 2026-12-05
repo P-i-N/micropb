@@ -12,7 +12,8 @@
 #include <type_traits>
 #include <variant>
 
-#include <micropb/types.hpp>
+#include "./base.hpp"
+#include "./features.hpp"
 
 namespace pb {
 

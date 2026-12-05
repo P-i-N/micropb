@@ -10,7 +10,13 @@
 #include <type_traits>
 #include <utility>
 
-#include <micropb/types.hpp>
+#include "./base.hpp"
+#include "./bytes.hpp"
+#include "./map.hpp"
+#include "./oneof.hpp"
+#include "./optional.hpp"
+#include "./repeated.hpp"
+#include "./string.hpp"
 
 namespace pb {
 
@@ -211,6 +217,8 @@ template <typename T>
 template <typename T, typename... Visited>
 [[nodiscard]] consteval bool needs_arena();
 template <typename T, typename... Visited>
+[[nodiscard]] consteval bool has_dynamic_span();
+template <typename T, typename... Visited>
 consteval void check_decodable();
 template <typename T, uint32_t Number, int_encoding Encoding, bool Always, typename... Visited>
 [[nodiscard]] consteval std::optional<size_t> max_field_size();
@@ -322,6 +330,12 @@ struct oneof_traits<oneof<A...>>
 	}
 
 	template <typename... Visited>
+	[[nodiscard]] static consteval bool has_dynamic_span()
+	{
+		return ( detail::has_dynamic_span<std::remove_const_t<A>, Visited...>() || ... );
+	}
+
+	template <typename... Visited>
 	static consteval void check_decodable()
 	{
 		( detail::check_decodable<std::remove_const_t<A>, Visited...>(), ... );
@@ -361,6 +375,12 @@ struct list_traits<field_list<T, field_at<M, Number, Offset, Alternative, Encodi
 	[[nodiscard]] static consteval bool needs_arena()
 	{
 		return ( detail::needs_arena<std::remove_const_t<M>, Visited...>() || ... );
+	}
+
+	template <typename... Visited>
+	[[nodiscard]] static consteval bool has_dynamic_span()
+	{
+		return ( detail::has_dynamic_span<std::remove_const_t<M>, Visited...>() || ... );
 	}
 
 	template <typename... Visited>
@@ -472,6 +492,25 @@ template <typename T, typename... Visited>
 		return oneof_traits<T>::template needs_arena<Visited...>();
 	else if constexpr ( kind == field_kind::MESSAGE && !is_one_of<T, Visited...> )
 		return list_traits<field_list_of<T>>::template needs_arena<T, Visited...>();
+	else
+		return false;
+}
+
+/// `true` when `T` reaches a dynamic `std::span<const E>` repeated field that needs `reserve`.
+template <typename T, typename... Visited>
+[[nodiscard]] consteval bool has_dynamic_span()
+{
+	constexpr field_kind kind = kind_of<T>();
+	if constexpr ( kind == field_kind::REPEATED )
+		return ( is_std_span<T> && !is_fixed_span<T> ) || has_dynamic_span<element_t<T>, Visited...>();
+	else if constexpr ( kind == field_kind::POINTER )
+		return has_dynamic_span<std::remove_const_t<std::remove_pointer_t<T>>, Visited...>();
+	else if constexpr ( kind == field_kind::OPTIONAL )
+		return has_dynamic_span<std::remove_const_t<typename T::value_type>, Visited...>();
+	else if constexpr ( kind == field_kind::ONEOF )
+		return oneof_traits<T>::template has_dynamic_span<Visited...>();
+	else if constexpr ( kind == field_kind::MESSAGE && !is_one_of<T, Visited...> )
+		return list_traits<field_list_of<T>>::template has_dynamic_span<T, Visited...>();
 	else
 		return false;
 }

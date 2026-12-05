@@ -497,7 +497,7 @@ if ( pb::decode( std::span( wire ).first( *n ), rx ) )
 
 | Area | MicroPB | NanoPB |
 | --- | --- | --- |
-| Language & integration | Header-only C++23 (5 headers, no `.c` files) | C99 (`pb_common.c`, `pb_encode.c`, `pb_decode.c` + `.pb.c` per `.proto`) |
+| Language & integration | Header-only C++23 (no `.c` files) | C99 (`pb_common.c`, `pb_encode.c`, `pb_decode.c` + `.pb.c` per `.proto`) |
 | Integer scalar members | Plain `int32_t`, `uint32_t`, `int64_t`, `uint64_t` (`int8_t`/`int16_t` with `int_size`) | Plain `int32_t`, `uint32_t`, etc. |
 | Variable `string` / `bytes` | `std::string_view` / `std::span<const uint8_t>` (zero-copy view) | `pb_callback_t` (`encode`/`decode` callbacks + `void* arg`) |
 | Bounded `string` / `bytes` | `pb::string<N>` (null-terminated) / `pb::bytes<N>` | `char x[N + 1]` / `PB_BYTES_ARRAY_T(N)` |
