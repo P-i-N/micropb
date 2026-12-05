@@ -55,6 +55,8 @@ struct Reading
 	pb::oneof<uint32_t, std::string_view> detail = {};
 };
 
+using sensor_messages = pb::type_list<Reading>;
+
 } // namespace sensor
 
 // Generated compile-time traits (field numbers, oneof indices & tags, enum min/max, max_encoded_size):
@@ -104,20 +106,22 @@ bool round_trip()
 ## Why MicroPB
 
 * **Plain C++23 types, no callbacks:** structs use `int32_t`/`uint32_t`, `enum class`, `pb::optional`, `pb::oneof`, `pb::string<N>`, `pb::bytes<N>`, `pb::repeated<T, N>`, `pb::map<K, V, N>`, `std::string_view`, `std::span`, and `std::array`, default-initialized to their proto3 defaults. No `has_x` booleans, manual union tags, integer wrapper structs, or stream callbacks.
-* **Smaller Flash footprint than NanoPB on Arm Cortex-M:** one non-template interpreter handles all messages from compact `constexpr` halfword tables in ROM. By default, MicroPB optimizes for minimum ROM size; define `MICROPB_FAST` to enable speed-oriented fast paths. Measured on Arm Cortex-M4 / Cortex-M33 (`arm-none-eabi-gcc 16.2.0 -Os -mthumb --gc-sections`; x86-64 tables in [DETAILS.md](DETAILS.md#binary-size-comparison)):
+* **Smaller Flash footprint than NanoPB on Arm Cortex-M:** one interpreter handles all messages from compact `constexpr` halfword tables in ROM. Use `pb::codec<pb::features_of<...>()>` to strip unused proto3 features at compile time, or `pb::feature_set{ .fast = true }` to enable speed-oriented fast paths. Measured on Arm Cortex-M4 / Cortex-M33 (`arm-none-eabi-gcc 16.2.0 -Os -mthumb --gc-sections`; x86-64 tables in [DETAILS.md](DETAILS.md#binary-size-comparison)):
 
   | Configuration (Cortex-M4 / M33) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Extra 8-field type |
   | --- | ---: | ---: | ---: | ---: |
-  | **MicroPB (default)** | **3,170&nbsp;B** | **3,858&nbsp;B** | **4,538&nbsp;B** | **42&nbsp;B** |
-  | **MicroPB (`MICROPB_FAST`)** | **3,786&nbsp;B** | **4,474&nbsp;B** | **5,154&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`pb::features_of<...>()` pruned)** | **2,030&nbsp;B** | **3,126&nbsp;B** | **3,806&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`pb::features_of<...>()` + `.fast`)** | **2,366&nbsp;B** | **3,664&nbsp;B** | **4,344&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`default_features`)** | **3,098&nbsp;B** | **3,786&nbsp;B** | **4,466&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`default_features` + `.fast`)** | **3,708&nbsp;B** | **4,396&nbsp;B** | **5,076&nbsp;B** | **42&nbsp;B** |
   | NanoPB 0.4.9.3 — fixed-size (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,150&nbsp;B | 6,414&nbsp;B | 7,774&nbsp;B | 85&nbsp;B |
   | NanoPB 0.4.9.3 — `pb_callback_t` (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,210&nbsp;B | 6,606&nbsp;B | 8,078&nbsp;B | 92&nbsp;B |
   | NanoPB 0.4.9.3 — fixed-size (default flags) | 6,616&nbsp;B | 7,880&nbsp;B | 9,240&nbsp;B | 85&nbsp;B |
   | NanoPB 0.4.9.3 — `pb_callback_t` (default flags) | 6,676&nbsp;B | 8,072&nbsp;B | 9,544&nbsp;B | 92&nbsp;B |
 
-* **Faster encode and decode than NanoPB:** measured on Linux x86-64 (`GCC 16.2.1 -O2`, median ns/op, byte-identical wire output) with `MICROPB_FAST` against NanoPB 0.4.9.3 (`PB_BUFFER_ONLY + PB_NO_ERRMSG`; default-mode, `-Os`, and NanoPB default-flag tables in [DETAILS.md](DETAILS.md#encode-and-decode-speed-comparison)):
+* **Faster encode and decode than NanoPB:** measured on Linux x86-64 (`GCC 16.2.1 -O2`, median ns/op, byte-identical wire output) with `.fast = true` against NanoPB 0.4.9.3 (`PB_BUFFER_ONLY + PB_NO_ERRMSG`; default-mode, `-Os`, and NanoPB default-flag tables in [DETAILS.md](DETAILS.md#encode-and-decode-speed-comparison)):
 
-  | Workload | Wire | MicroPB (`MICROPB_FAST`) enc | NanoPB enc | MicroPB (`MICROPB_FAST`) dec | NanoPB dec |
+  | Workload | Wire | MicroPB (`.fast`) enc | NanoPB enc | MicroPB (`.fast`) dec | NanoPB dec |
   | --- | ---: | ---: | ---: | ---: | ---: |
   | 12 mixed scalars | 76 B | **49 ns** (3.4x) | 165 ns | **87 ns** (2.6x) | 222 ns |
   | Sensor `Reading` (above) | 73 B | **43 ns** (2.9x) | 124 ns | **79 ns** (2.2x) | 175 ns |
@@ -136,7 +140,7 @@ bool round_trip()
 
 When a field has no `max_length`, `max_size`, or `max_count` in `.options`, `protoc-gen-micropb` emits standard C++23 views:
 
-* `string` / `bytes` become `std::string_view` and `std::span<const uint8_t>`, pointing directly into the input buffer on decode by default (pass `zero_copy = false` to copy them into the scratch buffer / `pb::arena` instead).
+* `string` / `bytes` become `std::string_view` and `std::span<const uint8_t>`, pointing directly into the input buffer on decode (opt into `pb::feature_set{ .copy_view = true }` on `pb::codec<F>` to copy them into the scratch buffer / `pb::arena` instead).
 * `repeated T` becomes `std::span<const T>`, allocated as a single contiguous block in a caller-owned scratch buffer (`uint8_t[N]`, `std::array<uint8_t, N>`, `std::span<uint8_t>`, or `pb::arena` when sharing across multiple `decode` calls):
 
 ```cpp
@@ -158,6 +162,52 @@ void on_packet( std::span<const uint8_t> packet )
 }
 ```
 
+## Exhaustive `oneof` dispatch (`pb::match`)
+
+`pb::match` dispatches a `pb::oneof` without `std::visit` or manual index switches. Every alternative and `std::monostate` (unset) must match one distinct callable, and all callables must return the same type; missing, unused, or ambiguous handlers fail at compile time:
+
+```cpp
+// Distinct alternative types (`sensor::Reading::detail` is `pb::oneof<uint32_t, std::string_view>`):
+const bool ok = pb::match(
+	rx.detail,
+	[]( uint32_t uptime_s ) { return uptime_s > 0; },
+	[]( std::string_view fault ) {
+		log_fault( fault );
+		return false;
+	},
+	[]( std::monostate ) { return true; } );
+```
+
+When alternatives share a C++ type (for example `oneof msg { string err = 1; string info = 2; }`), take the generated `pb::traits<T>::tag_<oneof>_<field>` tag as the first parameter to disambiguate them:
+
+```cpp
+using L = pb::traits<Log>;
+pb::match(
+	rx.msg,
+	[]( L::tag_msg_err, std::string_view err ) { handle_error( err ); },
+	[]( L::tag_msg_info, std::string_view info ) { handle_info( info ); },
+	[]( std::monostate ) {} );
+```
+
+## Feature sets & Flash pruning (`pb::feature_set`)
+
+Free `pb::encode`, `pb::decode`, and `pb::encoded_size` use `pb::default_features`, which supports every proto3 field type in compact tables. To strip unused features from the interpreter at compile time (no build macros), derive a `pb::feature_set` from your messages or generated `<stem>_messages` type lists and share one `pb::codec<F>` alias across the firmware:
+
+```cpp
+// Join per-file message lists from generated headers into one shared codec:
+inline constexpr auto app_features =
+	pb::features_of<sensor::sensor_messages, control::control_messages>() |
+	pb::feature_set{ .fast = false, .reject_unknown = false };
+
+using app_pb = pb::codec<app_features>;
+
+// Same API as pb::encode / pb::decode / pb::encoded_size, checked at compile time:
+const auto written = app_pb::encode( tx, wire );
+const auto read = app_pb::decode( std::span( wire ).first( *written ), rx );
+```
+
+`pb::features_of<...>()` inspects `pb::fields_of` recursively and enables only the needed containers, scalar paths (pruning 64-bit load/store/ZigZag paths when no 64-bit fields exist, and using a 32-bit varint writer when no signed varints exist), table width (`SHORT`, `COMPACT`, or `WIDE`), 1-byte tag writes (when all field numbers are `1..15`), and depth checks (`0` for acyclic schemas). Join all schemas into one `pb::codec<F>` per binary so only one interpreter is linked.
+
 ## Proto3 to C++23 mapping
 
 | `.proto` field | `.options` | Generated C++23 type |
@@ -177,6 +227,21 @@ void on_packet( std::span<const uint8_t> packet )
 ## API
 
 ```cpp
+template <typename... Ts>
+struct pb::type_list; // emitted per .proto file as `<stem>_messages`
+
+enum class pb::table_format : uint8_t { SHORT, COMPACT, WIDE };
+
+struct pb::feature_set; // compile-time codec configuration (`operator|`, `covers`)
+inline constexpr pb::feature_set pb::default_features;
+inline constexpr pb::feature_set pb::all_features; // default_features with table_format::WIDE
+
+template <typename... Ts>
+[[nodiscard]] consteval pb::feature_set pb::features_of(); // accepts message types and pb::type_list<...>
+
+template <pb::feature_set F = pb::default_features>
+struct pb::codec; // static encoded_size, encode, decode, plus codec::writer / codec::reader
+
 template <typename T>
 struct pb::traits; // messages: field_<field>, index_<oneof>_<field>, tag_<oneof>_<field>, has_max_encoded_size, max_encoded_size; enums: min, max
 
@@ -195,14 +260,12 @@ template <typename T>
 template <typename T>
 [[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
                                                            T& msg,
-                                                           std::span<uint8_t> memory,
-                                                           bool zero_copy = true );
+                                                           std::span<uint8_t> memory );
 
 template <typename T>
 [[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
                                                            T& msg,
-                                                           pb::arena& memory,
-                                                           bool zero_copy = true );
+                                                           pb::arena& memory );
 
 template <typename Oneof, typename... Fs>
 constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
@@ -235,10 +298,10 @@ ctest --test-dir .build --output-on-failure
 
 * **Contiguous buffers only:** MicroPB encodes into and decodes from contiguous `std::span` buffers. Streaming I/O and user callbacks (`pb_callback_t`) are not supported.
 * **Proto3 subset:** no proto2, editions, groups, well-known types (`Any`, `Timestamp`), JSON, or unknown-field preservation (unknown fields are skipped on decode).
-* **Bounded recursion depth (`MICROPB_MAX_DEPTH`):** recursive messages are supported automatically (`std::span<const T>` for unbounded `repeated`; `const T*` for singular and `map`-value cycle fields, or explicit `type:FT_POINTER`) up to `MICROPB_MAX_DEPTH` nested submessages (default `32`; deeper inputs or cyclic pointer graphs return `pb::error::MAX_DEPTH_EXCEEDED`).
+* **Bounded recursion depth (`feature_set::max_depth`):** recursive messages are supported automatically (`std::span<const T>` for unbounded `repeated`; `const T*` for singular and `map`-value cycle fields, or explicit `type:FT_POINTER`) up to `feature_set::max_depth` nested submessages (`32` in `pb::default_features` and for recursive schemas in `pb::features_of`, `0` for acyclic schemas; deeper inputs or cyclic pointer graphs return `pb::error::MAX_DEPTH_EXCEEDED`).
 * **C++23 and runtime-only codec:** requires C++23 (`std::expected`). `pb::encode`, `pb::decode`, and `pb::encoded_size` access members by byte offset and cannot run in `constexpr` evaluation.
-* **Compact table limits vs. `MICROPB_WIDE_TABLES`:** default compact tables support field numbers up to `4095`, member offsets up to `4095` bytes, up to `73` distinct compound types per message, and one `pb::oneof` of up to `32` alternatives per message. Define `MICROPB_WIDE_TABLES` to support field numbers up to `2^29 - 1`, offsets up to `65535` bytes, `255` compound types, multiple `pb::oneof` members, and `255` alternatives per `oneof`, at the cost of larger ROM tables.
-* **ROM size vs. speed (`MICROPB_FAST`):** the default build minimizes Flash/ROM (`3,170 B` base on Cortex-M4) with linear field lookup and element-by-element packed loops. Define `MICROPB_FAST` (`+616 B` on Cortex-M4) to enable inline scalar dispatch, cursor field lookup, 1-byte varint fast path, and bulk packed scalar encode/decode.
+* **Table formats (`pb::table_format`):** `pb::default_features` uses `COMPACT` tables (field numbers and member offsets up to `4095`, up to `73` distinct compound types per message, and one `pb::oneof` of up to `32` alternatives per message). Use `pb::all_features` or `pb::table_format::WIDE` (selected automatically by `pb::features_of`) for field numbers up to `2^29 - 1`, offsets up to `65535` bytes, `255` compound types, multiple `pb::oneof` members, and `255` alternatives per `oneof`. Flat schemas without `oneof` and offsets `<= 127` automatically select `pb::table_format::SHORT` (1-halfword entries only).
+* **ROM size vs. speed (`feature_set::fast`):** default small-ROM mode minimizes Flash (`2,030 B` base with `pb::features_of`, `3,098 B` with `pb::default_features` on Cortex-M4) with linear field lookup and element-by-element packed loops. Combine with `pb::feature_set{ .fast = true }` (`+336–610 B` on Cortex-M4) to enable inline scalar dispatch, cursor field lookup, 1-byte varint fast path, and bulk packed scalar encode/decode.
 * **Two-pass `std::span<const T>` decode:** decoding a dynamic `repeated` span scans the input first to count elements and allocate one contiguous block in scratch memory, which is slower than a single-pass callback.
 
 ## Further reading
