@@ -189,6 +189,42 @@ pb::match(
 	[]( std::monostate ) {} );
 ```
 
+## API
+
+```cpp
+// Returns the encoded size of `msg` in bytes.
+template <typename T>
+[[nodiscard]] size_t pb::encoded_size( const T& msg );
+
+// Encodes `msg` into `out` and returns the number of bytes written (or `BUFFER_TOO_SMALL`).
+template <typename T>
+[[nodiscard]] std::expected<size_t, pb::error> pb::encode( const T& msg, std::span<uint8_t> out );
+
+// Appends encoded `msg` to `sink` and returns the number of bytes written by this call.
+template <typename T>
+[[nodiscard]] std::expected<size_t, pb::error> pb::encode( const T& msg, pb::writer& sink );
+
+// Decodes `in` into `msg` (zero-copy for views; fails at compile time if `msg` needs scratch memory).
+template <typename T>
+[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in, T& msg );
+
+// Decodes `in` into `msg`, allocating dynamic repeated spans and pointer fields in `memory`.
+template <typename T>
+[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
+                                                           T& msg,
+                                                           std::span<uint8_t> memory );
+
+// Decodes `in` into `msg`, allocating from `memory` across one or more `decode` calls.
+template <typename T>
+[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
+                                                           T& msg,
+                                                           pb::arena& memory );
+
+// Exhaustively dispatches a `pb::oneof` to `fns`; missing, unused, or ambiguous handlers fail at compile time.
+template <typename Oneof, typename... Fs>
+constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
+```
+
 ## Feature sets & Flash pruning (`pb::feature_set`)
 
 Free `pb::encode`, `pb::decode`, and `pb::encoded_size` use `pb::default_features`, which supports every proto3 field type in compact tables. To strip unused features from the interpreter at compile time (no build macros), derive a `pb::feature_set` from your messages or generated `<stem>_messages` type lists and share one `pb::codec<F>` alias across the firmware:
@@ -208,6 +244,83 @@ const auto read = app_pb::decode( std::span( wire ).first( *written ), rx );
 
 `pb::features_of<...>()` inspects `pb::fields_of` recursively and enables only the needed containers, scalar paths (pruning 64-bit load/store/ZigZag paths when no 64-bit fields exist, and using a 32-bit varint writer when no signed varints exist), table width (`SHORT`, `COMPACT`, or `WIDE`), 1-byte tag writes (when all field numbers are `1..15`), and depth checks (`0` for acyclic schemas). Join all schemas into one `pb::codec<F>` per binary so only one interpreter is linked.
 
+### Feature sets API
+
+```cpp
+// List of message types; generated per `.proto` file as `<stem>_messages`.
+template <typename... Ts>
+struct pb::type_list;
+
+// ROM field-table entry width: 1-halfword (`SHORT`), 2-halfword (`COMPACT`), or 5-halfword (`WIDE`).
+enum class pb::table_format : uint8_t { SHORT, COMPACT, WIDE };
+
+// Compile-time codec configuration joined with `operator|` and checked with `covers()`.
+struct pb::feature_set;
+
+// Default feature set used by free `pb::encode`, `pb::decode`, and `pb::encoded_size` (`COMPACT` tables).
+inline constexpr pb::feature_set pb::default_features;
+
+// `pb::default_features` with `pb::table_format::WIDE` enabled.
+inline constexpr pb::feature_set pb::all_features;
+
+// Computes the smallest `pb::feature_set` covering all listed message types and `pb::type_list<...>` bundles.
+template <typename... Ts>
+[[nodiscard]] consteval pb::feature_set pb::features_of();
+
+// Feature-specialized codec with static `encoded_size`, `encode`, `decode`, plus `codec::writer` / `codec::reader`.
+template <pb::feature_set F = pb::default_features>
+struct pb::codec;
+
+// Generated schema traits (`field_<name>`, `index_<oneof>_<field>`, `tag_<oneof>_<field>`, `has_max_encoded_size`, `max_encoded_size`; enums: `min`, `max`).
+template <typename T>
+struct pb::traits;
+```
+
+### Minimal protocol example (bootloader)
+
+For a single-message bootloader protocol (with no `.options` file, so `bytes data` is a zero-copy `std::span<const uint8_t>` and `sizeof(BootloaderCommand) == 24 B`), feature pruning shrinks full Protobuf encode + decode below 1 KB of Flash:
+
+```proto
+// bootloader.proto
+syntax = "proto3";
+
+enum Command {
+  NOP = 0;
+  HALT = 1;
+  RUN = 2;
+  VERSION = 3;
+  ERASE = 4;
+  READ = 5;
+  WRITE = 6;
+}
+
+message BootloaderCommand {
+  uint32 request_id = 1;
+  bool failed = 2;
+  Command cmd = 3;
+  uint32 param = 4;
+  bytes data = 5;
+}
+```
+
+```cpp
+// Strip everything not used by `BootloaderCommand` (optionally reject unknown wire fields):
+using boot_pb = pb::codec<pb::features_of<BootloaderCommand>() | pb::feature_set{ .reject_unknown = true }>;
+```
+
+Measured encode + decode Flash (`arm-none-eabi-g++ 16.2.0 -Os -mthumb -fno-exceptions -fno-rtti`, `0 B` `.data`/`.bss`, referencing only `memcpy` and `memset`):
+
+| Configuration | Cortex-M4 | Cortex-M0+ |
+| --- | ---: | ---: |
+| **MicroPB `features_of` + `.reject_unknown`** | **922&nbsp;B** | **960&nbsp;B** |
+| **MicroPB `features_of`** | **1,012&nbsp;B** | **1,046&nbsp;B** |
+| **MicroPB `default_features`** | **2,926&nbsp;B** | **3,168&nbsp;B** |
+| NanoPB 0.4.9.3 — `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` + `PB_WITHOUT_64BIT` *(est.)* | ~4,450–4,650&nbsp;B | — |
+| NanoPB 0.4.9.3 — `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` *(est.)* | ~5,050–5,150&nbsp;B | — |
+| NanoPB 0.4.9.3 — default flags *(est.)* | ~6,500–6,600&nbsp;B | — |
+
+*(NanoPB rows are estimates derived from the measured 1-type Cortex-M4 NanoPB 0.4.9.3 `pb_callback_t` baselines above, not compiled directly for `BootloaderCommand`.)*
+
 ## Proto3 to C++23 mapping
 
 | `.proto` field | `.options` | Generated C++23 type |
@@ -223,53 +336,6 @@ const auto read = app_pb::decode( std::span( wire ).first( *written ), rx );
 | `map<K, V>` | *(none)* / `max_count:N` / `max_count:N fixed_count:true` | `std::span<const pb::kv_pair<K, V>>` / `pb::map<K, V, N>` / `std::array<pb::kv_pair<K, V>, N>` |
 | `message T` | *(none)* / `type:FT_POINTER` (auto on cycles) | `pb::optional<T>` / `const T*` (allocated in scratch/arena) |
 | `optional T` / `oneof` | — | `pb::optional<T>` / `pb::oneof<...>` |
-
-## API
-
-```cpp
-template <typename... Ts>
-struct pb::type_list; // emitted per .proto file as `<stem>_messages`
-
-enum class pb::table_format : uint8_t { SHORT, COMPACT, WIDE };
-
-struct pb::feature_set; // compile-time codec configuration (`operator|`, `covers`)
-inline constexpr pb::feature_set pb::default_features;
-inline constexpr pb::feature_set pb::all_features; // default_features with table_format::WIDE
-
-template <typename... Ts>
-[[nodiscard]] consteval pb::feature_set pb::features_of(); // accepts message types and pb::type_list<...>
-
-template <pb::feature_set F = pb::default_features>
-struct pb::codec; // static encoded_size, encode, decode, plus codec::writer / codec::reader
-
-template <typename T>
-struct pb::traits; // messages: field_<field>, index_<oneof>_<field>, tag_<oneof>_<field>, has_max_encoded_size, max_encoded_size; enums: min, max
-
-template <typename T>
-[[nodiscard]] size_t pb::encoded_size( const T& msg );
-
-template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::encode( const T& msg, std::span<uint8_t> out );
-
-template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::encode( const T& msg, pb::writer& sink );
-
-template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in, T& msg );
-
-template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
-                                                           T& msg,
-                                                           std::span<uint8_t> memory );
-
-template <typename T>
-[[nodiscard]] std::expected<size_t, pb::error> pb::decode( std::span<const uint8_t> in,
-                                                           T& msg,
-                                                           pb::arena& memory );
-
-template <typename Oneof, typename... Fs>
-constexpr decltype( auto ) pb::match( Oneof&& value, Fs&&... fns );
-```
 
 ## Integration & code generation
 
@@ -301,7 +367,7 @@ ctest --test-dir .build --output-on-failure
 * **Bounded recursion depth (`feature_set::max_depth`):** recursive messages are supported automatically (`std::span<const T>` for unbounded `repeated`; `const T*` for singular and `map`-value cycle fields, or explicit `type:FT_POINTER`) up to `feature_set::max_depth` nested submessages (`32` in `pb::default_features` and for recursive schemas in `pb::features_of`, `0` for acyclic schemas; deeper inputs or cyclic pointer graphs return `pb::error::MAX_DEPTH_EXCEEDED`).
 * **C++23 and runtime-only codec:** requires C++23 (`std::expected`). `pb::encode`, `pb::decode`, and `pb::encoded_size` access members by byte offset and cannot run in `constexpr` evaluation.
 * **Table formats (`pb::table_format`):** `pb::default_features` uses `COMPACT` tables (field numbers and member offsets up to `4095`, up to `73` distinct compound types per message, and one `pb::oneof` of up to `32` alternatives per message). Use `pb::all_features` or `pb::table_format::WIDE` (selected automatically by `pb::features_of`) for field numbers up to `2^29 - 1`, offsets up to `65535` bytes, `255` compound types, multiple `pb::oneof` members, and `255` alternatives per `oneof`. Flat schemas without `oneof` and offsets `<= 127` automatically select `pb::table_format::SHORT` (1-halfword entries only).
-* **ROM size vs. speed (`feature_set::fast`):** default small-ROM mode minimizes Flash (`2,030 B` base with `pb::features_of`, `3,098 B` with `pb::default_features` on Cortex-M4) with linear field lookup and element-by-element packed loops. Combine with `pb::feature_set{ .fast = true }` (`+336–610 B` on Cortex-M4) to enable inline scalar dispatch, cursor field lookup, 1-byte varint fast path, and bulk packed scalar encode/decode.
+* **ROM size vs. speed (`feature_set::fast`):** default small-ROM mode minimizes Flash (`1,964 B` base with `pb::features_of`, `3,040 B` with `pb::default_features` on Cortex-M4) with linear field lookup and element-by-element packed loops. Combine with `pb::feature_set{ .fast = true }` (`+400–646 B` on Cortex-M4) to enable inline scalar dispatch, cursor field lookup, 1-byte varint fast path, and bulk packed scalar encode/decode.
 * **Two-pass `std::span<const T>` decode:** decoding a dynamic `repeated` span scans the input first to count elements and allocate one contiguous block in scratch memory, which is slower than a single-pass callback.
 
 ## Further reading
