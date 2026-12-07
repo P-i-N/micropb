@@ -214,7 +214,7 @@ struct basic_reader
 	[[nodiscard]] constexpr uint64_t read_varint()
 	{
 		uint64_t value = 0;
-		size_t i = 0;
+		uint32_t shift = 0;
 		if constexpr ( features.fast )
 		{
 			if ( _pos >= _in.size() )
@@ -222,33 +222,27 @@ struct basic_reader
 				fail( error::TRUNCATED );
 				return 0;
 			}
-			const uint8_t first = _in[_pos];
+			const uint8_t first = _in[_pos++];
 			if ( first < 0x80 )
-			{
-				++_pos;
 				return first;
-			}
 			value = first & 0x7Fu;
-			i = 1;
+			shift = 7;
 		}
-		for ( ; i < 10; ++i )
+		for ( ; shift < 64; shift += 7 )
 		{
-			if ( _pos + i >= _in.size() )
+			if ( _pos >= _in.size() )
 			{
 				fail( error::TRUNCATED );
 				return 0;
 			}
 
-			const uint8_t byte = _in[_pos + i];
-			if ( i == 9 && byte > 1 )
+			const uint8_t byte = _in[_pos++];
+			if ( shift == 63 && byte > 1 )
 				break;
 
-			value |= static_cast<uint64_t>( byte & 0x7Fu ) << ( 7 * i );
+			value |= static_cast<uint64_t>( byte & 0x7Fu ) << shift;
 			if ( ( byte & 0x80 ) == 0 )
-			{
-				_pos += i + 1;
 				return value;
-			}
 		}
 		fail( error::INVALID_VARINT );
 		return 0;
@@ -458,13 +452,12 @@ struct basic_reader
 
 	constexpr void skip( wire_type type )
 	{
-		switch ( type )
-		{
-			case wire_type::VARINT: static_cast<void>( read_varint() ); break;
-			case wire_type::FIXED32: static_cast<void>( take( 4 ) ); break;
-			case wire_type::FIXED64: static_cast<void>( take( 8 ) ); break;
-			case wire_type::LENGTH_DELIMITED: static_cast<void>( read_length_delimited() ); break;
-		}
+		if ( type == wire_type::VARINT )
+			static_cast<void>( read_varint() );
+		else if ( type == wire_type::LENGTH_DELIMITED )
+			static_cast<void>( read_length_delimited() );
+		else
+			static_cast<void>( take( type == wire_type::FIXED64 ? 8 : 4 ) );
 	}
 
 	/// Sets the error, if there is none, and moves the reader to the end.

@@ -92,7 +92,7 @@ MicroPB replaces build-time configuration macros with a structural C++23 `pb::fe
 
 | Group | Fields | Derived by `pb::features_of<Ts...>()` |
 | --- | --- | --- |
-| **Containers & kinds** | `optional`, `oneof`, `submessage`, `pointer`, `repeated_scalar`, `repeated_compound`, `span_sequence`, `array_repeated`, `map`, `count_16`, `view_string`, `view_bytes`, `owned_string`, `owned_bytes`, `fixed_bytes` | Yes — scanned recursively from `pb::fields_of` |
+| **Containers & kinds** | `optional`, `oneof`, `submessage`, `pointer`, `repeated_scalar`, `repeated_compound`, `span_sequence`, `array_repeated`, `map`, `count_8`, `count_16`, `view_string`, `view_bytes`, `owned_string`, `owned_bytes`, `fixed_bytes` | Yes — scanned recursively from `pb::fields_of` |
 | **Scalars & wire** | `int64`, `signed_varint`, `zigzag`, `fixed32`, `fixed64`, `narrow_int`, `bool_scalar`, `unsigned_enum32` | Yes — when `int64` is `false`, prunes 64-bit scalar load/store and uses 32-bit ZigZag (and a 32-bit varint writer when `signed_varint` is also `false`); `read_varint()` stays 64-bit to accept 10-byte negative `int32`/enum varints, 64-bit `bool` varints, and skip unknown 64-bit fields |
 | **Table & tags** | `table` (`SHORT`, `COMPACT`, `WIDE`), `multi_byte_tags` (`false` => 1-byte keys for tags `1..15` on encode) | Yes — `SHORT` when all fields fit in 1 halfword; `COMPACT` for 2-halfword entries; `WIDE` for 5-halfword entries |
 | **Depth limit** | `max_depth` (`uint16_t`, up to `65534`; `0` disables runtime depth checks) | `0` for acyclic schemas, `32` when a recursive cycle exists (`32` in `pb::default_features`) |
@@ -521,34 +521,34 @@ Measured on the `size_report` schema (an envelope `oneof` holding 1, 16, or 32 d
 
 | Configuration (`-mcpu=cortex-m4 -mthumb`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (`pb::features_of<top>()`)** | **2,030 B** | **3,126 B** | **3,806 B** | **42 B** |
-| **MicroPB (`pb::features_of<top>()` + `.fast`)** | **2,366 B** | **3,664 B** | **4,344 B** | **42 B** |
-| **MicroPB (`pb::default_features`)** | **3,098 B** | **3,786 B** | **4,466 B** | **42 B** |
-| **MicroPB (`pb::default_features` + `.fast`)** | **3,708 B** | **4,396 B** | **5,076 B** | **42 B** |
+| **MicroPB (`pb::features_of<top>()`)** | **1,964 B** | **3,068 B** | **3,748 B** | **42 B** |
+| **MicroPB (`pb::features_of<top>()` + `.fast`)** | **2,364 B** | **3,638 B** | **4,318 B** | **42 B** |
+| **MicroPB (`pb::default_features`)** | **3,040 B** | **3,728 B** | **4,408 B** | **42 B** |
+| **MicroPB (`pb::default_features` + `.fast`)** | **3,686 B** | **4,374 B** | **5,054 B** | **42 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,150 B | 6,414 B | 7,774 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,210 B | 6,606 B | 8,078 B | 92 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 6,616 B | 7,880 B | 9,240 B | 85 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 6,676 B | 8,072 B | 9,544 B | 92 B |
 
-*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is identical across all four configurations (`2,030 / 3,126 / 3,806 B` pruned, `2,366 / 3,664 / 4,344 B` pruned + `.fast`, `3,098 / 3,786 / 4,466 B` default, `3,708 / 4,396 / 5,076 B` default + `.fast`, all `42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
+*(With `-mcpu=cortex-m33 -mthumb`, MicroPB is identical across all four configurations (`1,964 / 3,068 / 3,748 B` pruned, `2,364 / 3,638 / 4,318 B` pruned + `.fast`, `3,040 / 3,728 / 4,408 B` default, `3,686 / 4,374 / 5,054 B` default + `.fast`, all `42 B/type`); NanoPB with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG` is `2 B` smaller at `5,148 / 6,412 / 7,772 B` fixed and `5,208 / 6,604 / 8,076 B` callback; NanoPB default flags are identical.)*
 
-* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, `pb::oneof` direct tag access, and `pb::features_of` pruning make MicroPB smaller than every NanoPB configuration on both base runtime (`3.1–4.6 KB` smaller at 1 type and `4.0–5.7 KB` smaller at 32 types with `pb::features_of`; `2.1–3.6 KB` / `3.3–5.1 KB` smaller with `pb::default_features`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
+* **32-bit Arm scaling:** on 32-bit Arm, 4-byte pointers, 16-bit compact field entries, `pb::oneof` direct tag access, and `pb::features_of` pruning make MicroPB smaller than every NanoPB configuration on both base runtime (`3.2–4.7 KB` smaller at 1 type and `4.0–5.8 KB` smaller at 32 types with `pb::features_of`; `2.1–3.6 KB` / `3.4–5.1 KB` smaller with `pb::default_features`) and per-message growth (`42 B` vs `85–92 B` per 8-field message type).
 * **External symbols:** `arm-none-eabi-nm -u` shows that MicroPB references only `memcpy` and `memset` (no `memmove`, 64-bit division helpers, or C++ runtime symbols).
 
 #### Linux x86-64 (`GCC 16.2.1 -Os`)
 
 | Configuration (no `.eh_frame`) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Each extra 8-field type |
 | --- | ---: | ---: | ---: | ---: |
-| **MicroPB (`pb::features_of<top>()`)** | **3,135 B** | **4,935 B** | **5,975 B** | **65 B** |
-| **MicroPB (`pb::features_of<top>()` + `.fast`)** | **3,711 B** | **5,876 B** | **6,916 B** | **65 B** |
-| **MicroPB (`pb::default_features`)** | **4,959 B** | **6,023 B** | **7,063 B** | **65 B** |
-| **MicroPB (`pb::default_features` + `.fast`)** | **6,008 B** | **7,072 B** | **8,112 B** | **65 B** |
+| **MicroPB (`pb::features_of<top>()`)** | **3,114 B** | **4,914 B** | **5,954 B** | **65 B** |
+| **MicroPB (`pb::features_of<top>()` + `.fast`)** | **3,711 B** | **5,865 B** | **6,905 B** | **65 B** |
+| **MicroPB (`pb::default_features`)** | **4,941 B** | **6,005 B** | **7,045 B** | **65 B** |
+| **MicroPB (`pb::default_features` + `.fast`)** | **6,000 B** | **7,064 B** | **8,104 B** | **65 B** |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,405 B | 10,029 B | 11,773 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 8,489 B | 10,366 B | 12,318 B | 122 B |
 | **NanoPB 0.4.9.3** — fixed-size (`max_length:31`, default flags) | 10,413 B | 12,037 B | 13,781 B | 109 B |
 | **NanoPB 0.4.9.3** — `pb_callback_t` strings (default flags) | 10,497 B | 12,374 B | 14,326 B | 122 B |
 
-*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `3,871 / 5,887 / 6,927 B` for MicroPB `pb::features_of`, `4,591 / 6,900 / 7,940 B` for `pb::features_of` + `.fast`, `6,175 / 7,239 / 8,279 B` for `pb::default_features`, `7,248 / 8,312 / 9,352 B` for `pb::default_features` + `.fast`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
+*(With Linux default `.eh_frame` unwind tables included, x86-64 totals at 1 / 16 / 32 types are `3,850 / 5,866 / 6,906 B` for MicroPB `pb::features_of`, `4,591 / 6,889 / 7,929 B` for `pb::features_of` + `.fast`, `6,157 / 7,221 / 8,261 B` for `pb::default_features`, `7,240 / 8,304 / 9,344 B` for `pb::default_features` + `.fast`, `12,469 / 14,093 / 15,837 B` for NanoPB fixed default, and `10,189 / 11,813 / 13,557 B` for NanoPB fixed with `PB_BUFFER_ONLY` + `PB_NO_ERRMSG`.)*
 
 ### Encode and decode speed comparison
 

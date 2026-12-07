@@ -337,7 +337,7 @@ inline constexpr span_desc span_descriptor = describe_span<S>();
 template <typename S, int_encoding Encoding = int_encoding::VARINT>
 [[nodiscard]] consteval sequence_desc describe_sequence()
 {
-	if constexpr ( is_string<S> )
+	if constexpr ( is_string<S> || is_bytes<S> )
 	{
 		static_assert( sequence_access::items_offset<S> == 0 );
 		static_assert( sequence_access::count_offset<S> <= max_offset,
@@ -361,7 +361,7 @@ template <typename S, int_encoding Encoding = int_encoding::VARINT>
 		static_assert( sequence_traits<S>::capacity <= max_offset );
 		constexpr auto capacity = static_cast<uint16_t>( sequence_traits<S>::capacity );
 
-		if constexpr ( is_repeated<S> || is_bytes<S> || is_map<S> )
+		if constexpr ( is_repeated<S> || is_map<S> )
 		{
 			static_assert( sequence_access::items_offset<S> == 0 );
 			static_assert( sequence_access::count_offset<S> <= max_offset,
@@ -932,6 +932,8 @@ template <typename T, int_encoding Encoding, bool IsRoot, typename... Visited>
 		f.owned_string = true;
 		if constexpr ( sequence_access::count_size<U> > 1 )
 			f.count_16 = true;
+		else
+			f.count_8 = true;
 		return f;
 	}
 	else if constexpr ( kind == field_kind::BYTES )
@@ -941,6 +943,8 @@ template <typename T, int_encoding Encoding, bool IsRoot, typename... Visited>
 			f.span_sequence = true;
 		else if constexpr ( sequence_access::count_size<U> > 1 )
 			f.count_16 = true;
+		else
+			f.count_8 = true;
 		return f;
 	}
 	else if constexpr ( kind == field_kind::OPTIONAL )
@@ -975,11 +979,15 @@ template <typename T, int_encoding Encoding, bool IsRoot, typename... Visited>
 			f.submessage = true;
 			if constexpr ( sequence_access::count_size<U> > 1 )
 				f.count_16 = true;
+			else
+				f.count_8 = true;
 		}
 		else if constexpr ( is_repeated<U> )
 		{
 			if constexpr ( sequence_access::count_size<U> > 1 )
 				f.count_16 = true;
+			else
+				f.count_8 = true;
 		}
 		else if constexpr ( is_std_array<U> )
 			f.array_repeated = true;

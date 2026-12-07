@@ -110,10 +110,10 @@ bool round_trip()
 
   | Configuration (Cortex-M4 / M33) | 1&nbsp;type | 16&nbsp;types | 32&nbsp;types | Extra 8-field type |
   | --- | ---: | ---: | ---: | ---: |
-  | **MicroPB (`pb::features_of<...>()` pruned)** | **2,030&nbsp;B** | **3,126&nbsp;B** | **3,806&nbsp;B** | **42&nbsp;B** |
-  | **MicroPB (`pb::features_of<...>()` + `.fast`)** | **2,366&nbsp;B** | **3,664&nbsp;B** | **4,344&nbsp;B** | **42&nbsp;B** |
-  | **MicroPB (`default_features`)** | **3,098&nbsp;B** | **3,786&nbsp;B** | **4,466&nbsp;B** | **42&nbsp;B** |
-  | **MicroPB (`default_features` + `.fast`)** | **3,708&nbsp;B** | **4,396&nbsp;B** | **5,076&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`pb::features_of<...>()` pruned)** | **1,964&nbsp;B** | **3,068&nbsp;B** | **3,748&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`pb::features_of<...>()` + `.fast`)** | **2,364&nbsp;B** | **3,638&nbsp;B** | **4,318&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`default_features`)** | **3,040&nbsp;B** | **3,728&nbsp;B** | **4,408&nbsp;B** | **42&nbsp;B** |
+  | **MicroPB (`default_features` + `.fast`)** | **3,686&nbsp;B** | **4,374&nbsp;B** | **5,054&nbsp;B** | **42&nbsp;B** |
   | NanoPB 0.4.9.3 — fixed-size (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,150&nbsp;B | 6,414&nbsp;B | 7,774&nbsp;B | 85&nbsp;B |
   | NanoPB 0.4.9.3 — `pb_callback_t` (`PB_BUFFER_ONLY` + `PB_NO_ERRMSG`) | 5,210&nbsp;B | 6,606&nbsp;B | 8,078&nbsp;B | 92&nbsp;B |
   | NanoPB 0.4.9.3 — fixed-size (default flags) | 6,616&nbsp;B | 7,880&nbsp;B | 9,240&nbsp;B | 85&nbsp;B |

@@ -180,7 +180,8 @@ struct engine
 		}
 		else
 		{
-			if ( entry.base_op < op_string )
+			constexpr uint8_t scalar_end = ( F.view_string || F.view_bytes ) ? op_string : op_sub_base;
+			if ( entry.base_op < scalar_end )
 				return { .kind = field_kind::SCALAR, .scalar = entry.base_op, .words = 0, .size = 0 };
 			if constexpr ( F.view_string )
 				if ( ( !has_subs && !F.view_bytes ) || entry.base_op == op_string )
@@ -263,6 +264,12 @@ struct engine
 		const void* ptr = member_at( object, sequence.count_offset );
 		if constexpr ( !F.count_16 )
 			return *static_cast<const uint8_t*>( ptr );
+		else if constexpr ( !F.count_8 )
+		{
+			uint16_t count;
+			std::memcpy( &count, ptr, sizeof count );
+			return count;
+		}
 		else
 		{
 			if ( ( static_cast<uint8_t>( sequence.storage ) & 1u ) == 0 )
@@ -279,6 +286,11 @@ struct engine
 		if constexpr ( !F.count_16 )
 		{
 			*static_cast<uint8_t*>( ptr ) = static_cast<uint8_t>( count );
+		}
+		else if constexpr ( !F.count_8 )
+		{
+			const auto narrow = static_cast<uint16_t>( count );
+			std::memcpy( ptr, &narrow, sizeof narrow );
 		}
 		else
 		{
@@ -334,7 +346,8 @@ struct engine
 					{
 						uint8_t narrow;
 						std::memcpy( &narrow, value, sizeof narrow );
-						bits = sign ? static_cast<emit_scalar_t>( static_cast<int8_t>( narrow ) ) : narrow;
+						bits =
+						  ( F.narrow_int && sign ) ? static_cast<emit_scalar_t>( static_cast<int8_t>( narrow ) ) : narrow;
 					}
 					break;
 				case 1:
@@ -1491,6 +1504,12 @@ struct engine
 		return decode_root( message, in, object, object_size, memory, nullptr );
 	}
 
+	MICROPB_ENTRY static inline std::expected<size_t, error> decode_no_arena(
+	  const value_desc& message, std::span<const uint8_t> in, void* object, size_t object_size )
+	{
+		return decode_root( message, in, object, object_size, nullptr, nullptr );
+	}
+
 	MICROPB_ENTRY static inline std::expected<size_t, error> decode_span(
 	  const value_desc& message, std::span<const uint8_t> in, void* object, size_t object_size, arena& memory )
 	{
@@ -1591,7 +1610,10 @@ public:
 		static_assert( !( features.copy_view && ( req.view_string || req.view_bytes ) ),
 		               "pb: decode_needs_arena: feature_set::copy_view requires a scratch buffer or pb::arena, "
 		               "use decode( in, msg, memory )" );
-		return impl::decode( detail::value_descriptor<T>::value, in, &msg, sizeof( T ), nullptr );
+		if constexpr ( !( features.span_sequence || features.pointer || features.copy_view ) )
+			return impl::decode_no_arena( detail::value_descriptor<T>::value, in, &msg, sizeof( T ) );
+		else
+			return impl::decode( detail::value_descriptor<T>::value, in, &msg, sizeof( T ), nullptr );
 	}
 };
 

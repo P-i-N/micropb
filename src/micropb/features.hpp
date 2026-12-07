@@ -31,6 +31,7 @@ struct feature_set
 	bool span_sequence = false;
 	bool array_repeated = false;
 	bool map = false;
+	bool count_8 = false;
 	bool count_16 = false;
 	bool view_string = false;
 	bool view_bytes = false;
@@ -75,8 +76,8 @@ struct feature_set
 		return ( !req.optional || optional ) && ( !req.oneof || oneof ) && ( !req.submessage || submessage ) &&
 		       ( !req.pointer || pointer ) && ( !req.repeated_scalar || repeated_scalar ) &&
 		       ( !req.repeated_compound || repeated_compound ) && ( !req.span_sequence || span_sequence ) &&
-		       ( !req.array_repeated || array_repeated ) && ( !req.map || map ) && ( !req.count_16 || count_16 ) &&
-		       ( !req.view_string || view_string ) && ( !req.view_bytes || view_bytes ) &&
+		       ( !req.array_repeated || array_repeated ) && ( !req.map || map ) && ( !req.count_8 || count_8 ) &&
+		       ( !req.count_16 || count_16 ) && ( !req.view_string || view_string ) && ( !req.view_bytes || view_bytes ) &&
 		       ( !req.owned_string || owned_string ) && ( !req.owned_bytes || owned_bytes ) &&
 		       ( !req.fixed_bytes || fixed_bytes ) && ( !req.int64 || int64 ) &&
 		       ( !req.signed_varint || signed_varint ) && ( !req.zigzag || zigzag ) && ( !req.fixed32 || fixed32 ) &&
@@ -97,6 +98,7 @@ struct feature_set
 			.span_sequence = a.span_sequence || b.span_sequence,
 			.array_repeated = a.array_repeated || b.array_repeated,
 			.map = a.map || b.map,
+			.count_8 = a.count_8 || b.count_8,
 			.count_16 = a.count_16 || b.count_16,
 			.view_string = a.view_string || b.view_string,
 			.view_bytes = a.view_bytes || b.view_bytes,
@@ -135,6 +137,7 @@ inline constexpr feature_set default_features{
 	.span_sequence = true,
 	.array_repeated = true,
 	.map = true,
+	.count_8 = true,
 	.count_16 = true,
 	.view_string = true,
 	.view_bytes = true,
@@ -180,7 +183,10 @@ inline constexpr uint16_t max_allowed_depth = 65534;
 	if ( !f.has_repeated() && !f.owned_bytes )
 		f.span_sequence = false;
 	if ( !f.has_repeated() && !f.owned_string && !f.owned_bytes )
+	{
+		f.count_8 = false;
 		f.count_16 = false;
+	}
 	if ( !f.view_string && !f.view_bytes )
 		f.copy_view = false;
 	if ( !f.submessage )
@@ -222,6 +228,7 @@ inline constexpr uint16_t max_allowed_depth = 65534;
 	key |= uint64_t{ f.multi_byte_tags } << 26;
 	key |= uint64_t{ f.reject_unknown } << 27;
 	key |= uint64_t{ f.fast } << 28;
+	key |= uint64_t{ f.count_8 } << 29;
 	key |= uint64_t{ f.max_depth } << 32;
 	return key;
 }
@@ -245,6 +252,7 @@ inline constexpr uint16_t max_allowed_depth = 65534;
 		.span_sequence = ( ( key >> 6 ) & 1u ) != 0,
 		.array_repeated = ( ( key >> 7 ) & 1u ) != 0,
 		.map = ( ( key >> 8 ) & 1u ) != 0,
+		.count_8 = ( ( key >> 29 ) & 1u ) != 0,
 		.count_16 = ( ( key >> 9 ) & 1u ) != 0,
 		.view_string = ( ( key >> 10 ) & 1u ) != 0,
 		.view_bytes = ( ( key >> 11 ) & 1u ) != 0,

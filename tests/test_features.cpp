@@ -105,6 +105,14 @@ struct span_tree
 struct empty_msg
 {};
 
+struct count16_bytes_msg
+{
+	uint32_t id = 0;
+	bool flag = false;
+	sensor_mode mode = sensor_mode::IDLE;
+	pb::bytes<256> payload = {};
+};
+
 } // namespace
 
 template <>
@@ -206,6 +214,15 @@ template <>
 struct pb::fields_of<empty_msg> : pb::field_list<empty_msg>
 {};
 
+template <>
+struct pb::fields_of<count16_bytes_msg>
+  : pb::field_list<count16_bytes_msg,
+                   pb::field_at<decltype( count16_bytes_msg::id ), 1, offsetof( count16_bytes_msg, id )>,
+                   pb::field_at<decltype( count16_bytes_msg::flag ), 2, offsetof( count16_bytes_msg, flag )>,
+                   pb::field_at<decltype( count16_bytes_msg::mode ), 3, offsetof( count16_bytes_msg, mode )>,
+                   pb::field_at<decltype( count16_bytes_msg::payload ), 4, offsetof( count16_bytes_msg, payload )>>
+{};
+
 namespace {
 
 using sensor_messages = pb::type_list<minimal_msg, sensor_reading>;
@@ -220,7 +237,7 @@ static_assert( f_minimal.fixed32 && !f_minimal.fixed64 && !f_minimal.int64 && !f
 
 constexpr pb::feature_set f_reading = pb::features_of<sensor_reading>();
 static_assert( !f_reading.int64 && !f_reading.fixed64 && !f_reading.pointer && !f_reading.map &&
-               !f_reading.span_sequence && !f_reading.array_repeated && !f_reading.count_16 &&
+               !f_reading.span_sequence && !f_reading.array_repeated && f_reading.count_8 && !f_reading.count_16 &&
                !f_reading.copy_view && !f_reading.multi_byte_tags && f_reading.max_depth == 0 &&
                f_reading.optional && f_reading.oneof && f_reading.repeated_scalar && f_reading.owned_string &&
                f_reading.owned_bytes && f_reading.fixed_bytes && f_reading.view_string && !f_reading.view_bytes &&
@@ -265,10 +282,16 @@ static_assert( f_zz64.zigzag && f_zz64.int64 && !f_zz64.signed_varint && !f_zz64
 constexpr pb::feature_set f_bv = pb::features_of<bytes_view_only>();
 static_assert( f_bv.view_bytes && !f_bv.view_string && !f_bv.owned_bytes && !f_bv.owned_string );
 
-// Map, 16-bit count, unsigned 32-bit enum, multi-byte tags, and wide table derivation.
+// Map, 8- and 16-bit counts, unsigned 32-bit enum, multi-byte tags, and wide table derivation.
 constexpr pb::feature_set f_mw = pb::features_of<map_and_wide>();
-static_assert( f_mw.map && f_mw.submessage && f_mw.count_16 && f_mw.unsigned_enum32 && f_mw.signed_varint &&
-               f_mw.multi_byte_tags && f_mw.table == pb::table_format::WIDE );
+static_assert( f_mw.map && f_mw.submessage && f_mw.count_8 && f_mw.count_16 && f_mw.unsigned_enum32 &&
+               f_mw.signed_varint && f_mw.multi_byte_tags && f_mw.table == pb::table_format::WIDE );
+
+// 16-bit-only count derivation (`count_16 && !count_8`) and `bool` without `narrow_int`.
+constexpr pb::feature_set f_c16 = pb::features_of<count16_bytes_msg>();
+static_assert( f_c16.owned_bytes && f_c16.count_16 && !f_c16.count_8 && f_c16.bool_scalar && f_c16.signed_varint &&
+               !f_c16.narrow_int && !f_c16.view_string && !f_c16.view_bytes &&
+               f_c16.table == pb::table_format::SHORT );
 
 // `std::array` repeated and fixed-extent byte span derivation.
 constexpr pb::feature_set f_eof = pb::features_of<encode_only_fixed>();
@@ -621,6 +644,42 @@ bool test_map_wide_and_misc()
 	return n_empty && *n_empty == 0 && r_skip && !r_rej && r_rej.error() == pb::error::UNKNOWN_FIELD;
 }
 
+/// 16-bit-only bounded bytes (`count_16 && !count_8`) + `bool` without `narrow_int` round-trips
+/// identically to `default_features` and enforces capacity limits.
+template <bool Fast>
+bool test_count16_only_bytes()
+{
+	using C = pb::codec<pb::features_of<count16_bytes_msg>() | pb::feature_set{ .fast = Fast }>;
+	using CStrict =
+	  pb::codec<pb::features_of<count16_bytes_msg>() | pb::feature_set{ .reject_unknown = true, .fast = Fast }>;
+
+	count16_bytes_msg tx{ .id = 0x12345678u, .flag = true, .mode = sensor_mode::FAULT };
+	for ( size_t i = 0; i < 256; ++i )
+		static_cast<void>( tx.payload.push_back( static_cast<uint8_t>( i ) ) );
+
+	std::array<uint8_t, 320> def_wire{};
+	std::array<uint8_t, 320> pruned_wire{};
+	const auto n_def = pb::encode( tx, def_wire );
+	const auto n_pruned = C::encode( tx, pruned_wire );
+	if ( !n_def || !n_pruned || *n_def != *n_pruned ||
+	     !std::equal( def_wire.begin(), def_wire.begin() + static_cast<ptrdiff_t>( *n_def ), pruned_wire.begin() ) )
+		return false;
+
+	count16_bytes_msg rx{};
+	if ( !CStrict::decode( std::span<const uint8_t>( pruned_wire ).first( *n_pruned ), rx ) )
+		return false;
+	if ( rx.id != tx.id || rx.flag != tx.flag || rx.mode != tx.mode || rx.payload != tx.payload )
+		return false;
+
+	// Oversized 257-byte field 4 must fail with `CAPACITY_EXCEEDED`.
+	std::array<uint8_t, 260> oversized{};
+	oversized[0] = ( 4u << 3 ) | 2u;
+	oversized[1] = 0x81u;
+	oversized[2] = 0x02u;
+	const auto r_over = C::decode( oversized, rx );
+	return !r_over && r_over.error() == pb::error::CAPACITY_EXCEEDED;
+}
+
 } // namespace
 
 int main()
@@ -628,6 +687,6 @@ int main()
 	const bool ok = test_32bit_round_trip<false>() && test_32bit_round_trip<true>() && test_32bit_edge_cases<false>() &&
 	                test_32bit_edge_cases<true>() && test_custom_max_depth() && test_pruned_copy_view() &&
 	                test_pruned_span_map() && test_zigzag_only_codecs() && test_view_bytes_and_viewless_copy() &&
-	                test_map_wide_and_misc();
+	                test_map_wide_and_misc() && test_count16_only_bytes<false>() && test_count16_only_bytes<true>();
 	return ok ? 0 : 1;
 }
